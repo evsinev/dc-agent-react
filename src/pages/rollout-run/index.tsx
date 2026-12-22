@@ -1,0 +1,243 @@
+import DefinitionList from '@/components/definition-list';
+import LoadError from '@/components/error/components/load-error';
+import { useDocumentTitle } from '@/hooks/use-document-title';
+import {
+  type RolloutRun,
+  type RolloutRunResponse,
+  continueRollout,
+  isActive,
+  resumeRollout,
+  rolloutErrorMessage,
+  stopRollout,
+  useRolloutRun,
+} from '@/pages/rollout-list/api/rollouts';
+import RunStatusIndicator from '@/pages/rollout-list/components/run-status-indicator';
+import type { OneOffState } from '@/pages/rollout-one-off';
+import { oneOffLink } from '@/pages/rollout-one-off/one-off-link';
+import ChangeGroups from '@/pages/rollout-view/components/change-groups';
+import YamlView from '@/pages/rollout-view/components/yaml-view';
+import {
+  Alert,
+  Button,
+  Container,
+  CopyToClipboard,
+  ExpandableSection,
+  Header,
+  SpaceBetween,
+  StatusIndicator,
+  Tabs,
+} from '@cloudscape-design/components';
+import routing from '@routing';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import RunSteps from './components/run-steps';
+
+function progressOf(run: RolloutRun): string {
+  const current = run.steps.findIndex((step) => step.status === 'RUNNING' || step.status === 'PAUSED');
+  return `Step ${Math.max(0, current) + 1} of ${run.steps.length}`;
+}
+
+function Result({ run, onResume, isResuming }: { run: RolloutRun; onResume: () => void; isResuming: boolean }) {
+  if (run.status === 'DONE') {
+    return (
+      <Alert
+        type="success"
+        header="Done"
+      >
+        {run.message}
+      </Alert>
+    );
+  }
+  const header = {
+    FAILED: 'Failed, the rest was not started',
+    STOPPED: 'Stopped by you, the rest was not started',
+    INTERRUPTED: 'Interrupted by a restart of the operator',
+  }[run.status as 'FAILED' | 'STOPPED' | 'INTERRUPTED'];
+  return (
+    <Alert
+      type={run.status === 'STOPPED' ? 'warning' : 'error'}
+      header={header}
+      action={
+        <Button
+          onClick={onResume}
+          loading={isResuming}
+        >
+          Preview the rest
+        </Button>
+      }
+    >
+      {run.message}
+    </Alert>
+  );
+}
+
+/** One run, live or from the history. */
+export default function RolloutRunPage() {
+  const { runId = '' } = useParams();
+  const navigate = useNavigate();
+  const { data, error, isLoading, mutate } = useRolloutRun(runId);
+  const [action, setAction] = useState<'continue' | 'stop' | 'resume'>();
+  const [actionError, setActionError] = useState<string>();
+  const run = data?.run;
+  useDocumentTitle(run ? `Run: ${run.title}` : 'Run');
+
+  async function act(kind: 'continue' | 'stop', call: () => Promise<RolloutRunResponse>) {
+    setAction(kind);
+    setActionError(undefined);
+    try {
+      await mutate(call(), { revalidate: false });
+    } catch (failure) {
+      setActionError(rolloutErrorMessage(failure));
+      await mutate();
+    } finally {
+      setAction(undefined);
+    }
+  }
+
+  function openOneOff(yaml: string) {
+    const state: OneOffState = { yaml };
+    navigate(routing.rolloutOneOff, { state });
+  }
+
+  async function resume() {
+    setAction('resume');
+    setActionError(undefined);
+    try {
+      const { yaml } = await resumeRollout(runId);
+      if (yaml) {
+        openOneOff(yaml);
+        return;
+      }
+      setActionError('Nothing is left to do: every service of this run is where it should be.');
+    } catch (failure) {
+      setActionError(rolloutErrorMessage(failure));
+    }
+    setAction(undefined);
+  }
+
+  if (!run) {
+    return isLoading ? (
+      <StatusIndicator type="loading">Loading the run</StatusIndicator>
+    ) : (
+      <LoadError
+        error={error}
+        onRetry={() => mutate()}
+        resource="the run"
+      >
+        {rolloutErrorMessage(error)}
+      </LoadError>
+    );
+  }
+
+  const active = isActive(run.status);
+  return (
+    <SpaceBetween size="l">
+      <Header
+        variant="h1"
+        description={run.summary}
+        actions={
+          active ? (
+            <Button
+              onClick={() => act('stop', () => stopRollout(runId))}
+              loading={action === 'stop'}
+            >
+              Stop
+            </Button>
+          ) : (
+            <SpaceBetween
+              direction="horizontal"
+              size="xs"
+            >
+              <CopyToClipboard
+                variant="button"
+                copyButtonText="Copy link"
+                textToCopy={oneOffLink(run.yaml)}
+                copySuccessText="Link to this YAML copied"
+                copyErrorText="Could not copy"
+              />
+              <Button
+                onClick={() =>
+                  run.name
+                    ? navigate(routing.rollout.replace(':name', encodeURIComponent(run.name)))
+                    : openOneOff(run.yaml)
+                }
+              >
+                New preview
+              </Button>
+            </SpaceBetween>
+          )
+        }
+      >
+        {run.title}
+      </Header>
+
+      {error && (
+        <Alert
+          type="warning"
+          header="The operator does not answer"
+        >
+          The run may be going on; this page shows the last known state. {rolloutErrorMessage(error)}
+        </Alert>
+      )}
+      {actionError && <Alert type="error">{actionError}</Alert>}
+      {!active && (
+        <Result
+          run={run}
+          onResume={resume}
+          isResuming={action === 'resume'}
+        />
+      )}
+
+      <Container>
+        <DefinitionList
+          columns={2}
+          ariaLabel="Run"
+          termWidth="110px"
+          items={[
+            {
+              label: 'Status',
+              value: (
+                <>
+                  <RunStatusIndicator status={run.status} /> {active && progressOf(run)}
+                </>
+              ),
+            },
+            {
+              label: 'Source',
+              value: run.name ? (
+                <Link to={routing.rollout.replace(':name', encodeURIComponent(run.name))}>{run.name}</Link>
+              ) : (
+                'one-off YAML'
+              ),
+            },
+            { label: 'Started', value: new Date(run.startedAt).toLocaleString() },
+            { label: 'Commit', value: `${run.commit.slice(0, 7)} ${run.commitMessage}` },
+          ]}
+        />
+      </Container>
+
+      <Tabs
+        tabs={[
+          {
+            id: 'steps',
+            label: 'Steps',
+            content: (
+              <SpaceBetween size="l">
+                <RunSteps
+                  run={run}
+                  isRunActive={active}
+                  isContinuing={action === 'continue'}
+                  onContinue={(stepIndex) => act('continue', () => continueRollout(runId, stepIndex))}
+                />
+                <ExpandableSection headerText="What was reviewed">
+                  <ChangeGroups changes={run.changes} />
+                </ExpandableSection>
+              </SpaceBetween>
+            ),
+          },
+          { id: 'yaml', label: 'YAML', content: <YamlView yaml={run.yaml} /> },
+        ]}
+      />
+    </SpaceBetween>
+  );
+}

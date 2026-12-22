@@ -16,6 +16,11 @@ export const navigationItems = [
   },
   {
     type: 'link',
+    text: 'Rollouts',
+    href: toHref(routing.rollouts),
+  },
+  {
+    type: 'link',
     text: 'Agents',
     href: toHref(routing.agents),
   },
@@ -47,6 +52,9 @@ export const navigationItems = [
 function activeSection(pathname: string): string | undefined {
   if (matchPath(routing.app, pathname) || matchPath(routing.apps, pathname)) {
     return routing.apps;
+  }
+  if (matchPath(`${routing.rollouts}/*`, pathname)) {
+    return routing.rollouts;
   }
   if (matchPath(routing.agent, pathname) || matchPath(routing.agents, pathname)) {
     return routing.agents;

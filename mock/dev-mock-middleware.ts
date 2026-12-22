@@ -14,6 +14,7 @@ import {
   mockGitPull,
   serviceViewFor,
 } from './mock-data';
+import { mockRollout } from './mock-rollouts';
 
 // Requests are issued as `${PUBLIC_API_BASE_URL}${path}`; PUBLIC_API_BASE_URL is `/dc-operator/api`.
 const API_PREFIX = '/dc-operator/api';
@@ -94,6 +95,13 @@ export function devMockMiddleware(req: IncomingMessage, res: ServerResponse, nex
     readJsonBody(req, (body) => {
       const result = mockCommandUpdate(typePath, body as CommandWriteBody);
       json(res, result.body, result.status);
+    });
+    return;
+  }
+  if (endpoint.startsWith('/rollout/')) {
+    readJsonBody(req, (body) => {
+      const result = mockRollout(endpoint, body);
+      json(res, result?.body ?? { title: 'Mock endpoint not found' }, result?.status ?? 404);
     });
     return;
   }

@@ -58,9 +58,11 @@ They are declared in both `tsconfig.json` (`compilerOptions.paths`) and `rsbuild
 - `api/` — data access: SWR hooks + `clientPost` calls
 - `components/` — page-specific UI
 
-Feature pages: `app-list`, `app-view`, `service-list`, `service-view`, `git`, `logs` (plus `test`, `not-found`).
+Feature pages: `app-list`, `app-view`, `rollout-list`, `rollout-view`, `rollout-one-off`, `rollout-run`, `service-list`, `service-view`, `git`, `logs` (plus `test`, `not-found`).
 
 **Data flow / backend API**: all backend calls go through `clientPost` in `src/libs/client-post.ts` — every request is a `POST` with a JSON body, prefixed with `PUBLIC_API_BASE_URL`. Pages wrap these calls in **SWR** hooks (see each page's `api/` folder). On a non-OK response `clientPost` throws a typed `RequestError` (`src/components/error/models/`), which is surfaced by the global `ErrorProvider` (`src/components/error/`). Backend error shapes are not yet uniform — `client-post.ts` has TODOs normalizing `errorId`/`errorCorrelationId` and `type`/`errorMessage`.
+
+**Rollouts** (`rollout-*` pages): `usePreview` is deliberately not SWR — the plan on the screen is what Run executes, so it is never cached or refreshed silently. Opening a page or a `/rollouts/one-off#y=<base64url>` link only previews; a run starts only from the Run button, which stays alone at the bottom. `title`, `pause` and YAML are other people's text: render them as text.
 
 **UI panel state**: the split panel and help/tools panel are driven by small **Zustand** stores in `src/hooks/use-split-panel.tsx` and `src/hooks/use-help-panel.ts`, read by the `AppLayout` in `app.tsx`.
 

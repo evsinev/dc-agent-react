@@ -28,8 +28,8 @@ const HELP = (
       the bottom of that page.
     </p>
     <p>
-      Drift — an update would change files. Restart pending — files are written, but the process may be older than them.
-      Stopped by a rollout — a rollout stopped a service and did not start it.
+      Drift — an update would change files. Restart pending — files may be new, and the process older than them. Stopped
+      by a rollout — a rollout stopped a service and did not start it.
     </p>
     <p>A one-off rollout is a YAML that is pasted or comes with a link, usually from an AI agent. It is not in git.</p>
   </div>

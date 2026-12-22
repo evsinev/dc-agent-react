@@ -44,7 +44,7 @@ test.each([
   ['a run without its fields', () => ({ run: { status: 'DONE', steps: [] }, unfinished: [] })],
   [
     'an unknown state of a step',
-    () => ({ ...past(), run: { ...past().run, steps: [{ type: 'STOP', status: 'ODD' }] } }),
+    () => ({ ...past(), run: { ...past().run, steps: [{ ...past().run.steps[0], status: 'ODD' }] } }),
   ],
 ])('%s is an error on the page, not a broken page', async (_, make) => {
   answer = make();

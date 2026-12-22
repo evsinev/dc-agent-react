@@ -106,21 +106,35 @@ function actionOf(step: object): string | undefined {
   return actions.length === 1 ? actions[0] : undefined;
 }
 
+function isStep(item: unknown): boolean {
+  if (!isMap(item)) {
+    return false;
+  }
+  const action = actionOf(item.toJSON());
+  return action !== undefined && typeof item.get(action) === 'string';
+}
+
 /** What has to be right before there are steps at all. */
 function formatProblemsOf(yaml: string): RolloutProblem[] {
   const document = parseDocument(yaml);
+  const lineOf = (node: unknown) => yaml.slice(0, isNode(node) ? node.range?.[0] : 0).split('\n').length;
   if (document.errors.length > 0) {
     return document.errors.map((error) => ({ line: error.linePos?.[0].line ?? 1, message: error.message }));
   }
-  const items = isMap(document.contents) ? document.get('steps') : undefined;
+  try {
+    document.toJS();
+  } catch (error) {
+    return [{ line: 1, message: (error as Error).message }];
+  }
+  const items = isMap(document.contents) ? document.get('steps', true) : undefined;
   if (!isSeq(items) || items.items.length === 0) {
-    return [{ line: 1, message: "No 'steps': a list of update, stop, start, pause and wait" }];
+    return [{ line: lineOf(items), message: "No 'steps': a list of update, stop, start, pause and wait" }];
   }
   return items.items
-    .filter((item) => !isMap(item) || !actionOf(item.toJSON()))
+    .filter((item) => !isStep(item))
     .map((item) => ({
-      line: yaml.slice(0, isNode(item) ? item.range?.[0] : 0).split('\n').length,
-      message: 'A step has exactly one of: update, stop, start, pause, wait',
+      line: lineOf(item),
+      message: 'A step has exactly one of: update, stop, start, pause, wait, and a text after it',
     }));
 }
 
@@ -195,6 +209,8 @@ function problemsOf(yaml: string, steps: RolloutStep[]): RolloutProblem[] {
         line: step.line,
         message: "No 'activate' for this update: HANGUP, TERMINATE, STOP_START or RELOAD",
       });
+    } else if (step.verify?.includes('runs undefined')) {
+      problems.push({ line: step.line, message: "No 'verify.stable' for this step" });
     }
   }
   return problems;

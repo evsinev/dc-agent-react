@@ -86,6 +86,13 @@ describe('RolloutOverview', () => {
     expect(warning.compareDocumentPosition(diffs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  test('files written for a stopped service do not promise a signal', () => {
+    const preview = previewOf('deploy-agents');
+    show({ ...preview, steps: preview.steps.map((step) => ({ ...step, effect: 'WRITE_FILES' as const })) });
+
+    expect(screen.queryByText('Updates')).toBeNull();
+  });
+
   test('the age is of the check, not of the tab', () => {
     render(
       <MemoryRouter>

@@ -44,11 +44,11 @@ function Problems({ problems }: { problems: RolloutProblem[] }) {
   );
 }
 
-/** "HANGUP; a new process runs 5s, within 2m" — only when it is the same for every update. */
+/** "HANGUP; a new process runs 5s, within 2m" — only when it is the same for every update that sends its own signal. */
 function commonSettings(preview: RolloutPreview): string | undefined {
   const settings = new Set(
     preview.steps
-      .filter((step) => step.type === 'UPDATE' && step.effect !== 'SKIP')
+      .filter((step) => step.effect === 'UPDATE' || step.effect === 'ACTIVATE')
       .map((step) => [step.activate, step.verify].filter(Boolean).join('; ')),
   );
   return settings.size > 1 ? 'differ, see the order' : [...settings][0];

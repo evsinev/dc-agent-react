@@ -5,19 +5,21 @@ import { Link } from 'react-router';
 
 function stateOf(service: UnfinishedService): string {
   if (service.stopped) {
-    return service.pending ? 'stopped, files may be half-written' : 'stopped';
+    return service.pending
+      ? 'was told to stop and may still be stopped, its files may be half-written'
+      : 'was told to stop and may still be stopped';
   }
-  return 'files are written, the process may be older';
+  return 'files may be new, and the process older than them';
 }
 
-/** What one-off runs have left behind: no rollout from git shows it. */
+/** What one-off runs may have left behind: it is noted before the change itself, so "may" is all that is known. */
 export default function UnfinishedAlert({ services }: { services: UnfinishedService[] }) {
   const isStopped = services.some((service) => service.stopped);
   const runs = [...new Set(services.map((service) => service.runId))];
   return (
     <Alert
       type={isStopped ? 'error' : 'warning'}
-      header={isStopped ? 'A one-off rollout has left services stopped' : 'A one-off rollout is not finished'}
+      header={isStopped ? 'A one-off rollout may have left services stopped' : 'A one-off rollout is not finished'}
     >
       {runs.map((runId) => {
         const ofRun = services.filter((service) => service.runId === runId);

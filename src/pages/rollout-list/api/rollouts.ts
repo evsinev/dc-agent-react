@@ -200,6 +200,16 @@ const RUN_STATUS = z.enum([
 const STEP = z.object({
   type: z.enum(['UPDATE', 'STOP', 'START', 'PAUSE', 'WAIT']) satisfies z.ZodType<RolloutStep['type']>,
   status: z.enum(['PENDING', 'RUNNING', 'PAUSED', 'DONE', 'SKIPPED', 'FAILED']) satisfies z.ZodType<StepStatus>,
+  effect: z.enum([
+    'UPDATE',
+    'ACTIVATE',
+    'WRITE_FILES',
+    'STOP',
+    'START',
+    'SKIP',
+    'PAUSE',
+    'WAIT',
+  ]) satisfies z.ZodType<StepEffect>,
 });
 const CHANGES = z.array(z.object({ path: z.string(), diff: z.array(z.string()), apps: ITEMS }));
 
@@ -225,12 +235,14 @@ const PREVIEW = z.object({
   checks: ITEMS,
 });
 const LIST = z.object({
-  rollouts: ITEMS,
+  rollouts: z.array(z.object({ name: z.string(), apps: z.array(z.string()) })),
   unfinished: ITEMS,
   interrupted: z.array(z.object({ unfinishedSteps: z.array(z.string()) })),
   ignoredFiles: z.array(z.string()),
 });
-const RUNS = z.object({ runs: z.array(z.object({ runId: z.string(), status: RUN_STATUS })) });
+const RUNS = z.object({
+  runs: z.array(z.object({ runId: z.string(), status: RUN_STATUS, apps: z.array(z.string()) })),
+});
 
 const POLL_MS = 1000;
 const LIST_REFRESH_MS = 5000;

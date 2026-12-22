@@ -28,7 +28,7 @@ test('the list shows statuses and what a one-off run has left behind', async ({ 
   await expect(page.getByRole('heading', { name: 'Rollouts', level: 1 })).toBeVisible();
   await expect(page.getByText('Drift: 2 of 3')).toBeVisible();
   await expect(page.getByText('Invalid file')).toBeVisible();
-  await expect(page.getByText('A one-off rollout has left services stopped')).toBeVisible();
+  await expect(page.getByText('A one-off rollout may have left services stopped')).toBeVisible();
   await expect(page.getByText('A restart of the operator has interrupted a one-off rollout')).toBeVisible();
   await expect(page.getByText('not done: start deploy-agent-1 (deploy-agent on sandbox-1)')).toBeVisible();
 
@@ -141,10 +141,16 @@ test('a run is followed while the answer to Continue is late', async ({ page }) 
   const late = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let isFirst = true;
   await page.route('**/api/rollout/run/continue', async (route) => {
     const response = await route.fetch();
+    if (!isFirst) {
+      await route.fulfill({ response });
+      return;
+    }
+    isFirst = false;
     await late;
-    await route.fulfill({ response });
+    await route.abort();
   });
   await page.goto(
     link(
@@ -159,7 +165,11 @@ test('a run is followed while the answer to Continue is late', async ({ page }) 
   await expect(page.getByText('a new process runs', { exact: true })).toBeVisible({ timeout: 15_000 });
   await next.click();
   await expect(page.getByText('2 updated')).toBeVisible({ timeout: 15_000 });
+  // it is about the first pause, not about what is on the screen
+  const lost = page.waitForEvent('requestfailed');
   release();
+  await lost;
+  await expect(page.getByText('Could not connect to the server')).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 

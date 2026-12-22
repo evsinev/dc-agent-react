@@ -29,7 +29,7 @@ import {
   Tabs,
 } from '@cloudscape-design/components';
 import routing from '@routing';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import RunSteps from './components/run-steps';
 
@@ -102,20 +102,26 @@ export default function RolloutRunPage() {
   const { data, error, isLoading, mutate } = useRolloutRun(runId);
   const [action, setAction] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const lastAct = useRef(0);
   const run = data?.run;
   useDocumentTitle(run ? `Run: ${run.title}` : 'Run');
 
   async function act(kind: string, call: () => Promise<RolloutRunResponse>) {
+    lastAct.current += 1;
+    const current = lastAct.current;
     setAction(kind);
     setActionError(undefined);
+    let failed: string | undefined;
     try {
       // not mutate(call()): until its answer comes, SWR would drop what polling has got
       await call();
     } catch (failure) {
-      setActionError(rolloutErrorMessage(failure));
-    } finally {
-      // a late answer must not touch what was pressed since: the next pause may be on the screen already
-      setAction((current) => (current === kind ? undefined : current));
+      failed = rolloutErrorMessage(failure);
+    }
+    // a late answer must not touch what was pressed since: the next pause may be on the screen already
+    if (current === lastAct.current) {
+      setAction(undefined);
+      setActionError(failed);
     }
     await mutate();
   }

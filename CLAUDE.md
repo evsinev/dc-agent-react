@@ -45,7 +45,7 @@ Two aliases, defined in **two places that must stay in sync**:
 - `@/*` → `src/*` — general source imports.
 - `@routing` → the route-path table.
 
-They are declared in both `tsconfig.json` (`compilerOptions.paths`) and `rsbuild.config.ts` (`resolve.alias`). Note a current inconsistency: tsconfig maps `@routing` to `src/app/router/routing.ts` (the file that exists), while `rsbuild.config.ts` maps it to `src/app/router/config.ts`. Prefer `routing.ts`; reconcile the two if you touch routing.
+They are declared in both `tsconfig.json` (`compilerOptions.paths`) and `rsbuild.config.ts` (`resolve.alias`). Keep the two equal.
 
 ## Architecture
 

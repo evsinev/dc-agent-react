@@ -9,7 +9,7 @@ import routing from '@routing';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useSWRConfig } from 'swr';
-import { rolloutErrorMessage, useRolloutList } from './api/rollouts';
+import { rolloutErrorMessage, statusVersion, useRolloutList } from './api/rollouts';
 import RolloutTable from './components/rollout-table';
 import RunHistoryTable from './components/run-history-table';
 import UnfinishedAlert from './components/unfinished-alert';
@@ -48,8 +48,9 @@ export default function RolloutList() {
   async function refresh() {
     await Promise.all([
       mutate(),
-      mutateKeys((key) => typeof key === 'string' && key.startsWith('/rollout/status/')),
-      mutateKeys((key) => Array.isArray(key) && key[0] === '/rollout/runs'),
+      mutateKeys(
+        (key) => Array.isArray(key) && (key[0] === '/rollout/runs' || String(key[0]).startsWith('/rollout/status/')),
+      ),
     ]);
   }
 
@@ -110,6 +111,15 @@ export default function RolloutList() {
         </Alert>
       )}
       {data && data.unfinished.length > 0 && <UnfinishedAlert services={data.unfinished} />}
+      {data?.interrupted && (
+        <Alert
+          type="warning"
+          header="A restart of the operator has interrupted a one-off rollout"
+        >
+          <Link to={routing.rolloutRun.replace(':runId', data.interrupted.runId)}>{data.interrupted.title}</Link>
+          {data.interrupted.message ? `: ${data.interrupted.message}` : ''}
+        </Alert>
+      )}
       {data && data.ignoredFiles.length > 0 && (
         <Alert type="warning">
           Not read, the name must be like <Box variant="code">deploy-api.yaml</Box>: {data.ignoredFiles.join(', ')}
@@ -139,6 +149,7 @@ export default function RolloutList() {
               <RolloutTable
                 rollouts={data?.rollouts ?? []}
                 dir={data?.dir ?? 'rollouts'}
+                version={data ? statusVersion(data) : ''}
                 isLoading={isLoading}
               />
             ),

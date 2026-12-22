@@ -3,7 +3,9 @@ import { type Page, expect, test } from '@playwright/test';
 // The mock keeps one state for all tests: only one run may be active.
 test.describe.configure({ mode: 'serial' });
 
-const ONE_OFF = 'title: Restart <b>api</b>\nsteps:\n  - update: deploy-agent-1\n';
+const DEFAULTS = 'defaults: { activate: HANGUP, verify: { stable: 5s } }\n';
+const ONE_OFF = `title: Update <b>api</b>\n${DEFAULTS}steps:\n  - update: deploy-agent-2\n`;
+const PASTED = `title: Pasted\n${DEFAULTS}steps:\n  - update: deploy-agent-1\n  - pause: "Look at it"\n  - update: deploy-agent-2\n  - start: deploy-agent-3\n`;
 
 function link(yaml: string): string {
   return `/dc-operator/rollouts/one-off#y=${Buffer.from(yaml).toString('base64url')}`;
@@ -27,6 +29,7 @@ test('the list shows statuses and what a one-off run has left behind', async ({ 
   await expect(page.getByText('Drift: 2 of 3')).toBeVisible();
   await expect(page.getByText('Invalid file')).toBeVisible();
   await expect(page.getByText('A one-off rollout has left services stopped')).toBeVisible();
+  await expect(page.getByText('A restart of the operator has interrupted a one-off rollout')).toBeVisible();
 
   await page.getByRole('tab', { name: 'One-off history' }).click();
   await expect(page.getByRole('table', { name: 'Runs' }).getByText('Restart of billing')).toBeVisible();
@@ -67,29 +70,80 @@ test('a link only opens a preview, is cleaned from the address and survives a re
   await page.goto(link(ONE_OFF));
 
   // the title is text of somebody else, not markup
-  await expect(page.getByRole('heading', { name: 'Restart <b>api</b>' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Update <b>api</b>' })).toBeVisible();
   await expect(page.getByText('This YAML is not from git')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run: update 2 apps' })).toBeVisible();
+  // the plan is of this YAML
+  await expect(page.getByRole('table', { name: 'Order' }).getByRole('row')).toHaveCount(2);
+  await expect(page.getByRole('table', { name: 'Order' }).getByText('deploy-agent-2')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run: update 1 app' })).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
   expect(started()).toBe(0);
 
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Restart <b>api</b>' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Update <b>api</b>' })).toBeVisible();
 
   await page.goto('/dc-operator/rollouts/one-off#y=%%%');
   await expect(page.getByText('The link is damaged')).toBeVisible();
 });
 
-test('a pasted YAML runs, is stopped, and the rest is offered as a new preview', async ({ page }) => {
+test('a pasted YAML runs as it is, is stopped, and only the rest is offered', async ({ page }) => {
+  const bodies: Record<string, unknown>[] = [];
+  page.on('request', (request) => {
+    if (/\/rollout\/(preview|run)$/.test(request.url())) {
+      bodies.push(request.postDataJSON());
+    }
+  });
   await page.goto('/dc-operator/rollouts/one-off');
-  await page.getByRole('textbox', { name: 'YAML' }).fill(ONE_OFF);
+  await page.getByRole('textbox', { name: 'YAML' }).fill(PASTED);
   await page.getByRole('button', { name: 'Preview' }).click();
-  await page.getByRole('button', { name: 'Run: update 2 apps' }).click();
+  await page.getByRole('button', { name: 'Run: update 2 apps, start 1 app' }).click();
+
+  await expect(page.getByText('Look at it')).toBeVisible();
+  await expect(page.getByText('Start deploy-agent-3 on sandbox-3')).toBeVisible();
+  expect(bodies[0]).toEqual({ yaml: PASTED });
+  expect(bodies.at(-1)).toEqual({ previewId: expect.stringMatching(/^preview-/) });
 
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByText('Stopped by you, the rest was not started')).toBeVisible();
 
   await page.getByRole('button', { name: 'Preview the rest' }).click();
-  await expect(page.getByRole('heading', { name: /Continue: deploy-agent/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Continue: Pasted' })).toBeVisible();
+  const order = page.getByRole('table', { name: 'Order' });
+  await expect(order.getByText('deploy-agent-2')).toBeVisible();
+  await expect(order.getByText('deploy-agent-1')).toHaveCount(0);
+});
+
+test('a lost answer to Run is not "not started", and the run page follows again after an outage', async ({ page }) => {
+  // the operator gets the request, the browser does not get the answer
+  await page.route('**/api/rollout/run', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.goto(link(PASTED));
+  await page.getByRole('button', { name: /^Run: / }).click();
+
+  await expect(page.getByText('It is not known whether the run has started')).toBeVisible();
+  await expect(page.getByText('Not started', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Run: / })).toBeDisabled();
+
+  let isDown = true;
+  await page.route('**/api/rollout/run/view', (route) =>
+    isDown ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue(),
+  );
+  await page.getByRole('link', { name: 'Pasted' }).click();
+  await expect(page.getByText('Failed to load the run')).toBeVisible();
+  isDown = false;
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 15_000 });
+
+  isDown = true;
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('The operator does not answer')).toBeVisible();
+  isDown = false;
+  await expect(page.getByRole('alert').filter({ hasText: 'Done' }).or(page.getByText('2 updated')).first()).toBeVisible(
+    {
+      timeout: 25_000,
+    },
+  );
+  await expect(page.getByText('The operator does not answer')).toHaveCount(0);
 });

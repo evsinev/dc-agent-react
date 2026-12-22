@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 type State = {
   preview?: RolloutPreview;
+  /** By the browser's clock: the operator's may differ. */
+  receivedAt?: number;
   error?: unknown;
   isLoading: boolean;
 };
@@ -27,7 +29,7 @@ export function usePreview(source?: RolloutSource) {
     setState({ isLoading: true });
     let next: State;
     try {
-      next = { preview: await previewRollout(source), isLoading: false };
+      next = { preview: await previewRollout(source), receivedAt: Date.now(), isLoading: false };
     } catch (error) {
       next = { error, isLoading: false };
     }

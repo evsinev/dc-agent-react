@@ -16,19 +16,21 @@ import {
 import routing from '@routing';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { yamlFromFragment } from './one-off-link';
+import { isTooLarge, yamlFromFragment } from './one-off-link';
 
 /** Kept in the history entry: survives a reload, and is not in the address. */
 export type OneOffState = { yaml?: string };
 
 function PasteForm({ initial, onPreview }: { initial: string; onPreview: (yaml: string) => void }) {
   const [yaml, setYaml] = useState(initial);
+  const tooLarge = isTooLarge(yaml);
   return (
     <SpaceBetween size="l">
       <Container>
         <FormField
           label="YAML"
           description="The same format as files in rollouts/ of the config repo."
+          errorText={tooLarge ? 'The YAML is larger than 32 KiB' : undefined}
           stretch
         >
           <Textarea
@@ -42,7 +44,7 @@ function PasteForm({ initial, onPreview }: { initial: string; onPreview: (yaml: 
       </Container>
       <Button
         variant="primary"
-        disabled={!yaml.trim()}
+        disabled={!yaml.trim() || tooLarge}
         onClick={() => onPreview(yaml)}
       >
         Preview
@@ -53,7 +55,7 @@ function PasteForm({ initial, onPreview }: { initial: string; onPreview: (yaml: 
 
 function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
   const source = useMemo<RolloutSource>(() => ({ yaml }), [yaml]);
-  const { preview, error, isLoading, check } = usePreview(source);
+  const { preview, receivedAt, error, isLoading, check } = usePreview(source);
   useDocumentTitle(preview?.title ? `One-off: ${preview.title}` : 'One-off rollout');
 
   return (
@@ -76,6 +78,7 @@ function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
             content: (
               <RolloutOverview
                 preview={preview}
+                receivedAt={receivedAt}
                 isLoading={isLoading}
                 error={error}
                 onCheck={check}

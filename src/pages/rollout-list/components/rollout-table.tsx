@@ -10,10 +10,12 @@ import RunStatusIndicator from './run-status-indicator';
 type Props = {
   rollouts: RolloutListItem[];
   dir: string;
+  /** Statuses are asked again when it changes. */
+  version: string;
   isLoading: boolean;
 };
 
-export default function RolloutTable({ rollouts, dir, isLoading }: Props) {
+export default function RolloutTable({ rollouts, dir, version, isLoading }: Props) {
   const { items, collectionProps, filterProps } = useCollection<RolloutListItem>(rollouts, {
     sorting: {},
     filtering: {
@@ -50,7 +52,16 @@ export default function RolloutTable({ rollouts, dir, isLoading }: Props) {
           sortingField: 'name',
           isRowHeader: true,
         },
-        { id: 'status', header: 'Status', cell: (item) => <RolloutStatusIndicator name={item.name} /> },
+        {
+          id: 'status',
+          header: 'Status',
+          cell: (item) => (
+            <RolloutStatusIndicator
+              name={item.name}
+              version={version}
+            />
+          ),
+        },
         { id: 'title', header: 'Title', cell: (item) => item.title ?? '', sortingField: 'title' },
         { id: 'apps', header: 'Apps', cell: (item) => item.apps.join(', ') },
         {

@@ -35,8 +35,8 @@ function textOf({ status, driftApps, totalApps }: RolloutStatusResponse): string
   }
 }
 
-export default function RolloutStatusIndicator({ name }: { name: string }) {
-  const { data, error, isLoading, isValidating } = useRolloutStatus(name);
+export default function RolloutStatusIndicator({ name, version }: { name: string; version: string }) {
+  const { data, error, isLoading, isValidating } = useRolloutStatus(name, version);
   if (isLoading) {
     return <StatusIndicator type="loading">Checking</StatusIndicator>;
   }

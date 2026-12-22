@@ -117,4 +117,16 @@ describe('secrets never reach the error or its log', () => {
     expect(JSON.stringify(error.detail)).not.toMatch(/SERVICESECRET|NEWAPIKEYSECRET/);
     expect(JSON.stringify(logged)).not.toMatch(/SERVICESECRET|NEWAPIKEYSECRET/);
   });
+
+  test('a one-off rollout does not get into the logged error', async () => {
+    globalThis.fetch = (() => Promise.reject(new TypeError('offline'))) as typeof fetch;
+    logged.length = 0;
+    const params = { yaml: 'title: x # token s3cret' };
+
+    await expect(clientPost({ url: '/rollout/preview', params })).rejects.toThrow();
+
+    expect(JSON.stringify(logged)).toContain('/rollout/preview');
+    expect(JSON.stringify(logged)).not.toContain('s3cret');
+    expect(params.yaml).toContain('s3cret');
+  });
 });

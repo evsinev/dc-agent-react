@@ -56,7 +56,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': './src',
-      '@routing': './src/app/router/config.ts',
+      '@routing': './src/app/router/routing.ts',
     },
   },
   performance: {

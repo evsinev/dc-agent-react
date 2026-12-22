@@ -1,6 +1,7 @@
 import type {
   ChangeGroup,
   RolloutPreview,
+  RolloutProblem,
   RolloutRun,
   RolloutStatusResponse,
   RolloutStep,
@@ -84,21 +85,78 @@ function otherStep(line: number, type: 'PAUSE' | 'WAIT', extra: Partial<RolloutS
   };
 }
 
-function deploySteps(): RolloutStep[] {
-  return [
-    appStep(6, 'deploy-agent-1'),
-    otherStep(7, 'PAUSE', { text: 'Look at the deploys' }),
-    appStep(8, 'deploy-agent-2'),
-    otherStep(9, 'WAIT', { waitSeconds: 5, action: 'wait 5s' }),
-    appStep(10, 'deploy-agent-3', {
-      effect: 'SKIP',
-      action: 'nothing: no changes',
-      note: 'no changes',
-      verify: undefined,
-      runChanges: false,
-      changes: 0,
-    }),
-  ];
+/** The steps of this very YAML, one action per line. */
+function stepsOf(yaml: string): RolloutStep[] {
+  return yaml.split('\n').flatMap((text, index): RolloutStep[] => {
+    const [, action, value] = /^ *- (update|stop|start|pause|wait): *"?([^"]*)"?$/.exec(text) ?? [];
+    const line = index + 1;
+    switch (action) {
+      case 'update':
+        // the last host is always up to date
+        return [
+          value === 'deploy-agent-3'
+            ? appStep(line, value, {
+                effect: 'SKIP',
+                action: 'nothing: no changes',
+                note: 'no changes',
+                verify: undefined,
+                runChanges: false,
+                changes: 0,
+              })
+            : appStep(line, value),
+        ];
+      case 'stop':
+        return [
+          appStep(line, value, { type: 'STOP', effect: 'STOP', action: 'svc -d', runChanges: false, changes: 0 }),
+        ];
+      case 'start':
+        return [
+          appStep(line, value, { type: 'START', effect: 'START', action: 'svc -u', runChanges: false, changes: 0 }),
+        ];
+      case 'pause':
+        return [otherStep(line, 'PAUSE', { text: value })];
+      case 'wait':
+        return [otherStep(line, 'WAIT', { waitSeconds: Number.parseInt(value, 10), action: `wait ${value}` })];
+      default:
+        return [];
+    }
+  });
+}
+
+function problemsOf(yaml: string, steps: RolloutStep[]): RolloutProblem[] {
+  const problems: RolloutProblem[] = [];
+  if (!/^title: *\S/m.test(yaml)) {
+    problems.push({ line: 1, message: "No 'title': add one line that says what is updated and why" });
+  }
+  for (const step of steps) {
+    if (step.appName?.startsWith('biling')) {
+      problems.push({ line: step.line, message: `No app '${step.appName}' in apps/; similar: billing-api` });
+    } else if (step.type === 'UPDATE' && !yaml.includes('activate:')) {
+      problems.push({
+        line: step.line,
+        message: "No 'activate' for this update: HANGUP, TERMINATE, STOP_START or RELOAD",
+      });
+    }
+  }
+  return problems;
+}
+
+function summaryText(steps: RolloutStep[]): string {
+  const count = (effect: RolloutStep['effect'], verb: string) => {
+    const size = steps.filter((step) => step.effect === effect).length;
+    return size === 0 ? [] : [`${verb} ${size} ${size === 1 ? 'app' : 'apps'}`];
+  };
+  return [...count('UPDATE', 'update'), ...count('STOP', 'stop'), ...count('START', 'start')].join(', ');
+}
+
+/** What the updates of these steps would write. */
+function changesOf(steps: RolloutStep[]): ChangeGroup[] {
+  const updated = new Set(steps.filter((step) => step.effect === 'UPDATE').map((step) => step.appName));
+  return CHANGES.map((group) => ({
+    ...group,
+    apps: group.apps.filter((app) => updated.has(app.appName)),
+    taskApps: updated.size,
+  })).filter((group) => group.apps.length > 0);
 }
 
 const CHANGES: ChangeGroup[] = [
@@ -163,13 +221,25 @@ const PAST_RUN: RolloutRun = {
   ],
 };
 
-let runs: RolloutRun[] = [PAST_RUN];
+const INTERRUPTED_RUN: RolloutRun = {
+  ...PAST_RUN,
+  runId: '20261221-180000-4e5f6a7b',
+  title: 'Workers of billing',
+  status: 'INTERRUPTED',
+  message: '1 updated, 1 not touched',
+  startedAt: 1_797_876_000_000,
+  finishedAt: 1_797_876_060_000,
+};
+
+const PAST_RUNS = [INTERRUPTED_RUN, PAST_RUN];
+
+let runs: RolloutRun[] = PAST_RUNS;
 let previews = 0;
 let runnable = new Map<string, RolloutPreview>();
 
 /** For test isolation. */
 export function __resetRollouts(): void {
-  runs = [PAST_RUN];
+  runs = PAST_RUNS;
   previews = 0;
   runnable = new Map();
 }
@@ -199,6 +269,7 @@ function list(): Result {
     ],
     ignoredFiles: [],
     active: runs.map(summaryOf).find((run) => run.status === 'RUNNING' || run.status === 'PAUSED'),
+    interrupted: [runs.map(summaryOf).find((run) => !run.name)].find((run) => run?.status === 'INTERRUPTED'),
     unfinished: [
       {
         runId: PAST_RUN.runId,
@@ -225,7 +296,7 @@ function preview(name?: string, oneOff?: string): Result {
     return refused(404, `No rollout '${name}' in the repository`);
   }
   const yaml = oneOff ?? (name === 'billing' ? BROKEN_YAML : DEPLOY_YAML);
-  const title = /^title: *(.*)$/m.exec(yaml)?.[1];
+  const title = /^title: *"?(.*?)"?$/m.exec(yaml)?.[1];
   const base = {
     name,
     title,
@@ -236,10 +307,9 @@ function preview(name?: string, oneOff?: string): Result {
     uncommitted: [],
     warnings: [],
   };
-  if (!title || yaml.includes('biling-api')) {
-    const problems = title
-      ? [{ line: 4, message: "No app 'biling-api' in apps/; similar: billing-api" }]
-      : [{ line: 1, message: "No 'title': add one line that says what is updated and why" }];
+  const steps = stepsOf(yaml);
+  const problems = problemsOf(yaml, steps);
+  if (problems.length > 0) {
     return ok({ ...base, ready: false, summary: '', problems, steps: [], changes: [], checks: [] });
   }
   previews += 1;
@@ -247,15 +317,18 @@ function preview(name?: string, oneOff?: string): Result {
     ...base,
     previewId: `preview-${previews}`,
     ready: true,
-    summary: 'update 2 apps',
+    summary: summaryText(steps),
     problems: [],
-    warnings: [{ line: 6, message: "'run' changes (the image or its arguments)" }],
-    steps: deploySteps(),
-    changes: CHANGES,
-    checks: [
-      { appName: 'deploy-agent-1', host: 'sandbox-1', text: 'Will write file /service/deploy-agent/run ...\n' },
-      { appName: 'deploy-agent-3', host: 'sandbox-3', text: '' },
-    ],
+    warnings: [{ line: steps[0]?.line ?? 0, message: "'run' changes (the image or its arguments)" }],
+    steps,
+    changes: changesOf(steps),
+    checks: steps
+      .filter((step) => step.type === 'UPDATE')
+      .map((step) => ({
+        appName: step.appName ?? '',
+        host: step.host ?? '',
+        text: step.effect === 'SKIP' ? '' : 'Will write file /service/deploy-agent/run ...\n',
+      })),
   };
   runnable.set(`preview-${previews}`, result);
   return ok(result);
@@ -282,7 +355,7 @@ function start(previewId: string): Result {
     status: 'RUNNING',
     startedAt: Date.now(),
     finishedAt: 0,
-    steps: deploySteps(),
+    steps: structuredClone(reviewed.steps),
     changes: reviewed.changes,
   };
   runs = [run, ...runs];
@@ -295,6 +368,24 @@ function finish(run: RolloutRun, status: RolloutRun['status'], message: string):
   run.finishedAt = Date.now();
 }
 
+function resultText(run: RolloutRun): string {
+  const updated = run.steps.filter((step) => step.type === 'UPDATE' && step.status === 'DONE').length;
+  const skipped = run.steps.filter((step) => step.status === 'SKIPPED').length;
+  const untouched = run.steps.filter((step) => step.appName && step.status === 'PENDING').length;
+  return [`${updated} updated`, skipped && `${skipped} skipped`, untouched && `${untouched} not touched`]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/** The apps this run has not got to. */
+function resumeYaml(run: RolloutRun): string {
+  const left = run.steps.filter((step) => step.appName && step.status !== 'DONE' && step.status !== 'SKIPPED');
+  const head = `title: "Continue: ${run.title}"\ndefaults: { activate: HANGUP, verify: { stable: 5s } }\nsteps:\n`;
+  return left.length === 0
+    ? ''
+    : head + left.map((step) => `  - ${step.type.toLowerCase()}: ${step.appName}\n`).join('');
+}
+
 /** One thing happens per poll. */
 function advance(run: RolloutRun): void {
   if (run.status !== 'RUNNING') {
@@ -302,7 +393,7 @@ function advance(run: RolloutRun): void {
   }
   const step = run.steps.find((it) => it.status === 'PENDING' || it.status === 'RUNNING');
   if (!step) {
-    finish(run, 'DONE', '2 updated, 1 skipped');
+    finish(run, 'DONE', resultText(run));
     return;
   }
   if (step.status === 'PENDING') {
@@ -351,7 +442,7 @@ function stopRun(run: RolloutRun): Result | undefined {
       step.statusText = 'Stopped by the user';
     }
   }
-  finish(run, 'STOPPED', '1 updated; 2 not touched');
+  finish(run, 'STOPPED', resultText(run));
   return undefined;
 }
 
@@ -379,7 +470,7 @@ export function mockRollout(endpoint: string, body: Record<string, unknown>): Re
     case '/rollout/run/stop':
       return withRun(runId, stopRun);
     case '/rollout/run/resume':
-      return ok({ yaml: 'title: "Continue: deploy-agent 1.4.2"\nsteps:\n  - update: deploy-agent-2\n' });
+      return withRun(runId, (run) => ok({ yaml: resumeYaml(run) }));
     case '/rollout/runs':
       return ok({ runs: runs.map(summaryOf).filter((run) => run.name === name) });
     default:

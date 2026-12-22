@@ -40,8 +40,11 @@ describe('RolloutOverview', () => {
     expect(runButton().textContent).toBe('Run: update 2 apps');
     const order = screen.getByRole('heading', { name: 'Order' });
     expect(order.compareDocumentPosition(runButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('all 2')).toBeTruthy();
-    expect(screen.getByText('1 of 2')).toBeTruthy();
+    // deploy-agent-3 has nothing to change, and one of the other two differs
+    expect(screen.getByText('2 of 3')).toBeTruthy();
+    expect(screen.getByText('1 of 3')).toBeTruthy();
+    expect(screen.getByText('Hosts of one task do not get the same changes')).toBeTruthy();
+    expect(screen.getByText(/only deploy-agent-2 on sandbox-2/)).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Pause' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Nothing to do' })).toBeTruthy();
   });
@@ -67,6 +70,28 @@ describe('RolloutOverview', () => {
     fireEvent.click(button);
     expect(button.getAttribute('aria-disabled') === 'true' || button.disabled).toBe(true);
     expect(screen.getByRole('img', { name: 'Problem' })).toBeTruthy();
+  });
+
+  test('an unfinished check is not "no changes"', () => {
+    show({ ...previewOf('deploy-agents'), ready: false, changes: [], problems: [{ line: 6, message: 'no answer' }] });
+
+    expect(screen.queryByText('No files change.')).toBeNull();
+    expect(screen.getByText(/not the whole picture/)).toBeTruthy();
+  });
+
+  test('the age is of the check, not of the tab', () => {
+    render(
+      <MemoryRouter>
+        <RolloutOverview
+          preview={previewOf('deploy-agents')}
+          receivedAt={Date.now() - 20 * 60_000}
+          isLoading={false}
+          onCheck={noop}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText(/20 min ago/)).toBeTruthy();
   });
 
   test('texts of the YAML are text', () => {

@@ -1,7 +1,7 @@
 import { errorMessage } from '@/components/error/components/load-error';
 import { RequestError } from '@/components/error/models/error-model';
 import { clientPost } from '@/libs/client-post';
-import useSWR from 'swr';
+import useSWR, { type SWRConfiguration } from 'swr';
 
 // Fields that are null on the operator are absent in its JSON.
 
@@ -53,6 +53,8 @@ export type RolloutListResponse = {
   ignoredFiles: string[];
   active?: RunSummary;
   unfinished: UnfinishedService[];
+  /** The last one-off run when a restart of the operator has interrupted it. */
+  interrupted?: RunSummary;
 };
 
 export type RolloutStatusType =
@@ -164,32 +166,63 @@ export type RolloutSource = { name: string } | { yaml: string };
 const POLL_MS = 1000;
 const LIST_REFRESH_MS = 5000;
 
+/**
+ * SWR stops polling at the first error, and retries are off for the app. What is followed live has to
+ * come back by itself: the operator may be restarting. An answer 4xx will not change.
+ */
+const FOLLOW: SWRConfiguration = {
+  shouldRetryOnError: true,
+  onErrorRetry: (error, _key, _config, revalidate, { retryCount }) => {
+    if (!isRefusal(error)) {
+      setTimeout(() => revalidate({ retryCount }), LIST_REFRESH_MS);
+    }
+  },
+};
+
+/** The operator has answered and has not done it. Without this nobody knows what a lost request has done. */
+export function isRefusal(error: unknown): boolean {
+  return error instanceof RequestError && error.status !== undefined && error.status >= 400 && error.status < 500;
+}
+
 export function isActive(status: RunStatus): boolean {
   return status === 'RUNNING' || status === 'PAUSED';
 }
 
 export function useRolloutList() {
   return useSWR('/rollout/list', (url) => clientPost<RolloutListResponse>({ url }), {
+    ...FOLLOW,
     refreshInterval: LIST_REFRESH_MS,
   });
 }
 
-/** Asks every agent of the rollout, so it is refreshed only on focus and while something is running. */
-export function useRolloutStatus(name: string) {
+/** What a status depends on and the list can see: another commit, a run that has started or ended. */
+export function statusVersion(list: RolloutListResponse): string {
+  const runs = [list.active, ...list.rollouts.map((rollout) => rollout.lastRun)];
+  const last = runs.map((run) => (run ? `${run.runId} ${run.status}` : '')).join();
+  const unfinished = list.unfinished.map((service) => `${service.runId} ${service.appName}`).join();
+  return [list.head?.commit, last, unfinished].join('|');
+}
+
+/** Asks every agent of the rollout, so it is refreshed only on focus, with a new `version` and while it is running. */
+export function useRolloutStatus(name: string, version: string) {
   return useSWR(
-    `/rollout/status/${encodeURIComponent(name)}`,
-    (url) => clientPost<RolloutStatusResponse>({ url, params: { name } }),
+    [`/rollout/status/${encodeURIComponent(name)}`, version],
+    ([url]) => clientPost<RolloutStatusResponse>({ url, params: { name } }),
     { refreshInterval: (data) => (data?.status === 'RUNNING' ? LIST_REFRESH_MS : 0) },
   );
 }
 
 export function useRolloutRuns(name?: string) {
-  return useSWR(['/rollout/runs', name], ([url]) => clientPost<{ runs: RunSummary[] }>({ url, params: { name } }));
+  return useSWR(['/rollout/runs', name], ([url]) => clientPost<{ runs: RunSummary[] }>({ url, params: { name } }), {
+    ...FOLLOW,
+    refreshInterval: LIST_REFRESH_MS,
+  });
 }
 
 /** Follows the run until it ends. */
 export function useRolloutRun(runId: string) {
   return useSWR(['/rollout/run/view', runId], ([url]) => clientPost<RolloutRunResponse>({ url, params: { runId } }), {
+    ...FOLLOW,
     refreshInterval: (data) => (!data || isActive(data.run.status) ? POLL_MS : 0),
   });
 }

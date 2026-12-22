@@ -7,7 +7,9 @@ import {
   type RolloutPreview,
   type RolloutProblem,
   rolloutErrorMessage,
+  isRefusal,
   startRollout,
+  useRolloutList,
 } from '@/pages/rollout-list/api/rollouts';
 import {
   Alert,
@@ -22,14 +24,15 @@ import {
   StatusIndicator,
 } from '@cloudscape-design/components';
 import routing from '@routing';
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router';
 import { agentReport, problemText } from './agent-report';
-import ChangeGroups from './change-groups';
+import ChangeGroups, { HostDifferences } from './change-groups';
 import StepOrderTable from './step-order-table';
 
 type Props = {
   preview?: RolloutPreview;
+  receivedAt?: number;
   isLoading: boolean;
   error?: unknown;
   onCheck: () => void;
@@ -60,9 +63,9 @@ function commonSettings(preview: RolloutPreview): string | undefined {
   return settings.size > 1 ? 'differ, see the order' : [...settings][0];
 }
 
-function Facts({ preview, onCheck }: { preview: RolloutPreview; onCheck: () => void }) {
-  // counted from here: the operator's clock may differ
-  const receivedAt = useMemo(() => Date.now(), [preview]);
+type FactsProps = { preview: RolloutPreview; receivedAt: number; onCheck: () => void };
+
+function Facts({ preview, receivedAt, onCheck }: FactsProps) {
   const apps = new Set(preview.steps.map((step) => step.appName).filter(Boolean));
   const hosts = new Set(preview.steps.map((step) => step.host).filter(Boolean));
   const skipped = preview.steps.filter((step) => step.effect === 'SKIP').length;
@@ -144,7 +147,29 @@ function NotReady({ preview, onCheck }: { preview: RolloutPreview; onCheck: () =
   );
 }
 
-function RunButton({ preview, onCheck }: { preview: RolloutPreview; onCheck: () => void }) {
+/** The request may have reached the operator: "not started" would be a guess, and a second run a mistake. */
+function UnknownStart({ error }: { error: unknown }) {
+  const active = useRolloutList().data?.active;
+  return (
+    <Alert
+      type="warning"
+      header="It is not known whether the run has started"
+    >
+      {rolloutErrorMessage(error)}{' '}
+      {active ? (
+        <>
+          Running now: <RouterLink to={routing.rolloutRun.replace(':runId', active.runId)}>{active.title}</RouterLink>
+        </>
+      ) : (
+        <>
+          Look for it in <RouterLink to={routing.rollouts}>Rollouts</RouterLink> before you run anything again.
+        </>
+      )}
+    </Alert>
+  );
+}
+
+function RunButton({ preview }: { preview: RolloutPreview }) {
   const navigate = useNavigate();
   const [isStarting, setStarting] = useState(false);
   const [error, setError] = useState<unknown>();
@@ -163,19 +188,21 @@ function RunButton({ preview, onCheck }: { preview: RolloutPreview; onCheck: () 
 
   return (
     <SpaceBetween size="m">
-      {error !== undefined && (
-        <Alert
-          type="error"
-          header="Not started"
-          action={<Button onClick={onCheck}>Check again</Button>}
-        >
-          {rolloutErrorMessage(error)}
-        </Alert>
-      )}
+      {error !== undefined &&
+        (isRefusal(error) ? (
+          <Alert
+            type="error"
+            header="Not started"
+          >
+            {rolloutErrorMessage(error)}
+          </Alert>
+        ) : (
+          <UnknownStart error={error} />
+        ))}
       <Button
         variant="primary"
         loading={isStarting}
-        disabled={!preview.ready || !preview.previewId}
+        disabled={!preview.ready || !preview.previewId || error !== undefined}
         onClick={run}
       >
         {preview.summary ? `Run: ${preview.summary}` : 'Nothing to run'}
@@ -188,7 +215,7 @@ function RunButton({ preview, onCheck }: { preview: RolloutPreview; onCheck: () 
  * One page to read from top to bottom: facts, what is unusual, what changes, in what order, and Run
  * after all of it. Nothing else is next to Run.
  */
-export default function RolloutOverview({ preview, isLoading, error, onCheck }: Props) {
+export default function RolloutOverview({ preview, receivedAt, isLoading, error, onCheck }: Props) {
   if (error !== undefined) {
     return (
       <LoadError
@@ -209,6 +236,7 @@ export default function RolloutOverview({ preview, isLoading, error, onCheck }: 
       {preview.steps.length > 0 && (
         <Facts
           preview={preview}
+          receivedAt={receivedAt ?? preview.checkedAt}
           onCheck={onCheck}
         />
       )}
@@ -232,6 +260,8 @@ export default function RolloutOverview({ preview, isLoading, error, onCheck }: 
         </Alert>
       )}
 
+      <HostDifferences changes={preview.changes} />
+
       {preview.steps.length > 0 && (
         <SpaceBetween size="l">
           <Container
@@ -244,7 +274,11 @@ export default function RolloutOverview({ preview, isLoading, error, onCheck }: 
               </Header>
             }
           >
-            <ChangeGroups changes={preview.changes} />
+            <ChangeGroups
+              changes={preview.changes}
+              steps={preview.steps}
+              isIncomplete={!preview.ready}
+            />
           </Container>
 
           <Container
@@ -279,7 +313,6 @@ export default function RolloutOverview({ preview, isLoading, error, onCheck }: 
           <RunButton
             key={preview.previewId}
             preview={preview}
-            onCheck={onCheck}
           />
         </SpaceBetween>
       )}

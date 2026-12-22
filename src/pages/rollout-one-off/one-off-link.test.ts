@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@rstest/core';
-import { oneOffLink, yamlFromFragment } from './one-off-link';
+import { isTooLarge, oneOffLink, yamlFromFragment } from './one-off-link';
 
 const YAML = 'title: "Обновление ÿ>?"\nsteps:\n  - update: api-1\n';
 
@@ -31,6 +31,14 @@ describe('one-off link', () => {
     expect(() => yamlFromFragment('#y=')).toThrow('damaged');
     expect(() => yamlFromFragment('#y=%%%')).toThrow('damaged');
     expect(() => yamlFromFragment('#y=_w')).toThrow('UTF-8');
-    expect(() => yamlFromFragment(`#y=${'a'.repeat(70_000)}`)).toThrow('32 KiB');
+  });
+
+  test('the limit is 32 KiB of UTF-8, as on the operator', () => {
+    const largest = 'ы'.repeat(16 * 1024);
+    expect(isTooLarge(largest)).toBe(false);
+    expect(yamlFromFragment(fragmentOf(oneOffLink(largest)))).toBe(largest);
+
+    expect(isTooLarge(`${largest}a`)).toBe(true);
+    expect(() => yamlFromFragment(fragmentOf(oneOffLink(`${largest}a`)))).toThrow('32 KiB');
   });
 });

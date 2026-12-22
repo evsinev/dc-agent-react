@@ -1,5 +1,5 @@
-import type { ChangeGroup } from '@/pages/rollout-list/api/rollouts';
-import { Badge, Box, ExpandableSection, SpaceBetween } from '@cloudscape-design/components';
+import type { ChangeGroup, RolloutStep } from '@/pages/rollout-list/api/rollouts';
+import { Alert, Badge, Box, ExpandableSection, SpaceBetween } from '@cloudscape-design/components';
 import DiffLines from './diff-lines';
 
 const OPERATIONS: Record<string, string> = {
@@ -19,9 +19,13 @@ function headerOf(group: ChangeGroup): string {
   return `${OPERATIONS[group.type] ?? group.type} ${group.path}${attributes}`;
 }
 
-function Group({ group }: { group: ChangeGroup }) {
-  const everywhere = group.apps.length === group.taskApps;
-  const apps = group.apps.map((app) => app.appName).join(', ');
+function appsOf(group: ChangeGroup): string {
+  return group.apps.map((app) => `${app.appName} on ${app.host}`).join(', ');
+}
+
+/** `total` counts apps that already match too: "1 of 5" is not "all". */
+function Group({ group, total }: { group: ChangeGroup; total: number }) {
+  const isDifferent = group.apps.length < group.taskApps;
   return (
     <ExpandableSection
       variant="footer"
@@ -33,8 +37,8 @@ function Group({ group }: { group: ChangeGroup }) {
         >
           <span>{headerOf(group)}</span>
           {group.runFile && <Badge color="blue">run</Badge>}
-          <Badge color={everywhere ? 'grey' : 'severity-medium'}>
-            {everywhere ? `all ${group.taskApps}` : `${group.apps.length} of ${group.taskApps}`}
+          <Badge color={isDifferent ? 'severity-medium' : 'grey'}>
+            {group.apps.length === total ? `all ${total}` : `${group.apps.length} of ${total}`}
           </Badge>
         </SpaceBetween>
       }
@@ -44,7 +48,7 @@ function Group({ group }: { group: ChangeGroup }) {
           variant="small"
           color="text-body-secondary"
         >
-          {apps}
+          {appsOf(group)}
         </Box>
         {group.diff.length > 0 && <DiffLines lines={group.diff} />}
         {group.hiddenLines > 0 && (
@@ -58,17 +62,55 @@ function Group({ group }: { group: ChangeGroup }) {
   );
 }
 
+const MAX_DIFFERENCES = 5;
+
+/** Updated apps of one task are expected to get the same changes; said before the first diff. */
+export function HostDifferences({ changes }: { changes: ChangeGroup[] }) {
+  const different = changes.filter((group) => group.apps.length < group.taskApps);
+  if (different.length === 0) {
+    return null;
+  }
+  return (
+    <Alert
+      type="warning"
+      header="Hosts of one task do not get the same changes"
+    >
+      {different.slice(0, MAX_DIFFERENCES).map((group, index) => (
+        <div
+          key={index}
+          style={{ overflowWrap: 'anywhere' }}
+        >
+          {headerOf(group)}: only {appsOf(group)}
+        </div>
+      ))}
+      {different.length > MAX_DIFFERENCES && <div>and {different.length - MAX_DIFFERENCES} more, see below</div>}
+    </Alert>
+  );
+}
+
+type Props = {
+  changes: ChangeGroup[];
+  steps: RolloutStep[];
+  /** Some app could not be checked: no changes here does not mean that there are none. */
+  isIncomplete?: boolean;
+};
+
 /**
  * Equal changes of different hosts are shown once, so a host that differs stands out. Grouped by
  * task: different apps have nothing in common.
  */
-export default function ChangeGroups({ changes }: { changes: ChangeGroup[] }) {
+export default function ChangeGroups({ changes, steps, isIncomplete }: Props) {
+  const incomplete = isIncomplete && (
+    <Box color="text-status-warning">This is not the whole picture: the problems above have to be solved first.</Box>
+  );
   if (changes.length === 0) {
-    return <Box color="text-body-secondary">No files change.</Box>;
+    return incomplete || <Box color="text-body-secondary">No files change.</Box>;
   }
+  const updatesOf = (task: string) => steps.filter((step) => step.type === 'UPDATE' && step.taskName === task).length;
   const tasks = [...new Set(changes.map((change) => change.taskName))];
   return (
     <SpaceBetween size="m">
+      {incomplete}
       {tasks.map((task) => (
         <div key={task}>
           {tasks.length > 1 && <Box variant="h3">{task}</Box>}
@@ -78,6 +120,7 @@ export default function ChangeGroups({ changes }: { changes: ChangeGroup[] }) {
               <Group
                 key={index}
                 group={group}
+                total={updatesOf(task)}
               />
             ))}
         </div>

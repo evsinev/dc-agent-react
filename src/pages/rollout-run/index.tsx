@@ -108,7 +108,9 @@ export default function RolloutRunPage() {
         openOneOff(yaml);
         return;
       }
-      setActionError('Nothing is left to do: every service of this run is where it should be.');
+      setActionError(
+        'No steps of this run are left. This says nothing about the services now: check them again with New preview.',
+      );
     } catch (failure) {
       setActionError(rolloutErrorMessage(failure));
     }
@@ -175,6 +177,7 @@ export default function RolloutRunPage() {
         <Alert
           type="warning"
           header="The operator does not answer"
+          action={<Button onClick={() => mutate()}>Retry</Button>}
         >
           The run may be going on; this page shows the last known state. {rolloutErrorMessage(error)}
         </Alert>
@@ -230,7 +233,10 @@ export default function RolloutRunPage() {
                   onContinue={(stepIndex) => act('continue', () => continueRollout(runId, stepIndex))}
                 />
                 <ExpandableSection headerText="What was reviewed">
-                  <ChangeGroups changes={run.changes} />
+                  <ChangeGroups
+                    changes={run.changes}
+                    steps={run.steps}
+                  />
                 </ExpandableSection>
               </SpaceBetween>
             ),

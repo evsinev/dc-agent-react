@@ -6,6 +6,7 @@ import type {
   RolloutStatusResponse,
   RolloutStep,
   RunSummary,
+  UnfinishedService,
 } from '../src/pages/rollout-list/api/rollouts';
 
 /** Rollouts of the dev mock: previews are canned, a run advances with every poll. */
@@ -97,23 +98,41 @@ function secondsOf(duration: string): number {
   return Number(minutes) * 60 + Number(seconds);
 }
 
-/** A setting of the step itself, else of the head of the file (`tasks` are not looked at). */
-function settingOf(name: string, step: string, head: string): string | undefined {
+type Parts = { defaults: string; task: string; steps: { line: number; text: string }[]; head: string };
+
+/** The mock does not parse YAML, it only cuts it: every app is of the task deploy-agent. */
+function partsOf(yaml: string): Parts {
+  const lines = yaml.split('\n');
+  const starts = lines.flatMap((text, index) => (/^ *- \w+:/.test(text) ? [index] : []));
+  const head = lines.slice(0, starts[0] ?? 0).join('\n');
+  return {
+    head,
+    defaults: /^defaults:.*(?:\n +.*)*/m.exec(head)?.[0] ?? '',
+    task: /^ {2}deploy-agent:.*(?:\n {3,}.*)*/m.exec(head)?.[0] ?? '',
+    steps: starts.map((start, index) => ({
+      line: start + 1,
+      text: lines
+        .slice(start, starts[index + 1])
+        .join('\n')
+        .trimEnd(),
+    })),
+  };
+}
+
+/** The most specific value wins: the step, its task, the defaults. */
+function settingOf(name: string, levels: string[]): string | undefined {
   const pattern = new RegExp(`\\b${name}: *(\\w+)`);
-  return (pattern.exec(step) ?? pattern.exec(head))?.[1];
+  return levels.map((level) => pattern.exec(level)?.[1]).find((value) => value !== undefined);
 }
 
 /** The steps of this very YAML. */
 function stepsOf(yaml: string): RolloutStep[] {
-  const lines = yaml.split('\n');
-  const starts = lines.flatMap((text, index) => (/^ *- \w+:/.test(text) ? [index] : []));
-  const head = lines.slice(0, starts[0] ?? 0).join('\n');
-  return starts.map((start, index) => {
-    const [, action, value] = /^ *- (\w+): *"?([^"]*)"?$/.exec(lines[start]) ?? [];
-    const step = lines.slice(start, starts[index + 1]).join('\n');
-    const activate = settingOf('activate', step, head);
-    const verify = `runs ${settingOf('stable', step, head)}, within ${settingOf('timeout', step, head) ?? '2m'}`;
-    const line = start + 1;
+  const { steps, task, defaults } = partsOf(yaml);
+  return steps.map(({ line, text }) => {
+    const [, action, value] = /^ *- (\w+): *"?([^"\n]*)"?/.exec(text) ?? [];
+    const levels = [text, task, defaults];
+    const activate = settingOf('activate', levels);
+    const verify = `runs ${settingOf('stable', levels)}, within ${settingOf('timeout', levels) ?? '2m'}`;
     switch (action) {
       case 'pause':
         return otherStep(line, 'PAUSE', { text: value });
@@ -259,6 +278,17 @@ const INTERRUPTED_RUN: RolloutRun = {
   finishedAt: 1_797_876_060_000,
 };
 
+const UNFINISHED: UnfinishedService[] = [
+  {
+    runId: PAST_RUN.runId,
+    runTitle: PAST_RUN.title,
+    appName: 'deploy-agent-1',
+    host: 'sandbox-1',
+    serviceName: 'deploy-agent',
+    stopped: true,
+  },
+];
+
 const PAST_RUNS = [INTERRUPTED_RUN, PAST_RUN];
 
 let runs: RolloutRun[] = PAST_RUNS;
@@ -274,11 +304,15 @@ export function __resetRollouts(): void {
 
 function summaryOf(run: RolloutRun): RunSummary {
   const { steps, yaml: _yaml, changes: _changes, commitMessage: _message, ...rest } = run;
-  const appsOf = (some: RolloutRun['steps']) => [
-    ...new Set(some.map((step) => step.appName).filter((app) => app !== undefined)),
-  ];
   const isFinished = (step: RolloutRun['steps'][number]) => step.status === 'DONE' || step.status === 'SKIPPED';
-  return { ...rest, apps: appsOf(steps), unfinishedApps: appsOf(steps.filter((step) => !isFinished(step))) };
+  const ofApps = steps.filter((step) => step.appName !== undefined);
+  return {
+    ...rest,
+    apps: [...new Set(ofApps.map((step) => step.appName ?? ''))],
+    unfinishedSteps: ofApps
+      .filter((step) => !isFinished(step))
+      .map((step) => `${step.type.toLowerCase()} ${step.appName}`),
+  };
 }
 
 function isActive(run: RolloutRun): boolean {
@@ -303,16 +337,7 @@ function list(): Result {
     active: runs.map(summaryOf).find((run) => run.status === 'RUNNING' || run.status === 'PAUSED'),
     interrupted: runs.map(summaryOf).filter((run) => !run.name && run.status === 'INTERRUPTED'),
     marksVersion: '1',
-    unfinished: [
-      {
-        runId: PAST_RUN.runId,
-        runTitle: PAST_RUN.title,
-        appName: 'deploy-agent-1',
-        host: 'sandbox-1',
-        serviceName: 'deploy-agent',
-        stopped: true,
-      },
-    ],
+    unfinished: UNFINISHED,
   });
 }
 
@@ -392,7 +417,12 @@ function start(previewId: string): Result {
     changes: reviewed.changes,
   };
   runs = [run, ...runs];
-  return ok({ run, now: Date.now() });
+  return answerOf(run);
+}
+
+function answerOf(run: RolloutRun): Result {
+  const unfinished = UNFINISHED.filter((service) => service.runId === run.runId);
+  return ok({ run, now: Date.now(), unfinished });
 }
 
 function finish(run: RolloutRun, status: RolloutRun['status'], message: string): void {
@@ -410,13 +440,14 @@ function resultText(run: RolloutRun): string {
     .join(', ');
 }
 
-/** The apps this run has not got to. */
+/** The apps this run has not got to, with their settings as they were written. */
 function resumeYaml(run: RolloutRun): string {
+  const { head, steps } = partsOf(run.yaml);
   const left = run.steps.filter((step) => step.appName && step.status !== 'DONE' && step.status !== 'SKIPPED');
-  const head = `title: "Continue: ${run.title}"\ndefaults: { activate: HANGUP, verify: { stable: 5s } }\nsteps:\n`;
-  return left.length === 0
+  const texts = steps.filter(({ line }) => left.some((step) => step.line === line)).map(({ text }) => text);
+  return texts.length === 0
     ? ''
-    : head + left.map((step) => `  - ${step.type.toLowerCase()}: ${step.appName}\n`).join('');
+    : `${head.replace(/^title:.*$/m, `title: "Continue: ${run.title}"`)}\n${texts.join('\n')}\n`;
 }
 
 /** One thing happens per poll. */
@@ -450,7 +481,7 @@ function withRun(runId: string, change: (run: RolloutRun) => Result | undefined)
   if (!run) {
     return refused(404, 'No such run');
   }
-  return change(run) ?? ok({ run, now: Date.now() });
+  return change(run) ?? answerOf(run);
 }
 
 function continueRun(run: RolloutRun, stepIndex: number): Result | undefined {

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { errorMessage } from '@/components/error/components/load-error';
 import { RequestError } from '@/components/error/models/error-model';
 import { clientPost } from '@/libs/client-post';
@@ -26,8 +27,8 @@ export type RunSummary = {
   startedAt: number;
   finishedAt: number;
   apps: string[];
-  /** Those with a step that was not done. */
-  unfinishedApps: string[];
+  /** Like `update api-1`. */
+  unfinishedSteps: string[];
 };
 
 export type RolloutListItem = {
@@ -162,10 +163,28 @@ export type RolloutRunResponse = {
   run: RolloutRun;
   /** The operator's clock. */
   now: number;
+  /** What this run has left stopped or without a restart, as far as the operator knows. */
+  unfinished: UnfinishedService[];
 };
 
 /** A rollout from git or a one-off YAML. */
 export type RolloutSource = { name: string } | { yaml: string };
+
+/**
+ * A proxy may answer 200 with a page of its own, e.g. a login form. It is an error like any other,
+ * not a run or a list without fields.
+ */
+async function post<T extends object>(url: string, params: object, field: keyof T & string): Promise<T> {
+  const answer: unknown = await clientPost<unknown>({ url, params });
+  if (answer === null || typeof answer !== 'object' || !(field in answer)) {
+    throw new RequestError({
+      title: 'Not an answer of the operator',
+      type: 'Unexpected answer',
+      detail: { path: url },
+    });
+  }
+  return answer as T;
+}
 
 const POLL_MS = 1000;
 const LIST_REFRESH_MS = 5000;
@@ -203,7 +222,7 @@ export function isActive(status: RunStatus): boolean {
 }
 
 export function useRolloutList() {
-  return useSWR('/rollout/list', (url) => clientPost<RolloutListResponse>({ url }), {
+  return useSWR('/rollout/list', (url) => post<RolloutListResponse>(url, {}, 'rollouts'), {
     ...FOLLOW,
     refreshInterval: LIST_REFRESH_MS,
   });
@@ -216,17 +235,29 @@ export function statusVersion(list: RolloutListResponse): string {
   return [list.head?.commit, list.marksVersion, last].join('|');
 }
 
-/** Asks every agent of the rollout, so it is refreshed only on focus, with a new `version` and while it is running. */
+/**
+ * Asks every agent of the rollout, so it is refreshed only on focus, with a new `version` and while it
+ * is running. The version is not a part of the key: SWR never forgets a key.
+ */
 export function useRolloutStatus(name: string, version: string) {
-  return useSWR(
-    [`/rollout/status/${encodeURIComponent(name)}`, version],
-    ([url]) => clientPost<RolloutStatusResponse>({ url, params: { name } }),
+  const swr = useSWR(
+    `/rollout/status/${encodeURIComponent(name)}`,
+    (url) => post<RolloutStatusResponse>(url, { name }, 'status'),
     { refreshInterval: (data) => (data?.status === 'RUNNING' ? LIST_REFRESH_MS : 0) },
   );
+  const { mutate } = swr;
+  const asked = useRef(version);
+  useEffect(() => {
+    if (asked.current !== version) {
+      asked.current = version;
+      mutate();
+    }
+  }, [version, mutate]);
+  return swr;
 }
 
 export function useRolloutRuns(name?: string) {
-  return useSWR(['/rollout/runs', name], ([url]) => clientPost<{ runs: RunSummary[] }>({ url, params: { name } }), {
+  return useSWR(['/rollout/runs', name], ([url]) => post<{ runs: RunSummary[] }>(url, { name }, 'runs'), {
     ...FOLLOW,
     refreshInterval: LIST_REFRESH_MS,
   });
@@ -234,30 +265,30 @@ export function useRolloutRuns(name?: string) {
 
 /** Follows the run until it ends. */
 export function useRolloutRun(runId: string) {
-  return useSWR(['/rollout/run/view', runId], ([url]) => clientPost<RolloutRunResponse>({ url, params: { runId } }), {
+  return useSWR(['/rollout/run/view', runId], ([url]) => post<RolloutRunResponse>(url, { runId }, 'run'), {
     ...FOLLOW,
     refreshInterval: (data) => (!data || isActive(data.run.status) ? POLL_MS : 0),
   });
 }
 
 export function previewRollout(source: RolloutSource) {
-  return clientPost<RolloutPreview>({ url: '/rollout/preview', params: source });
+  return post<RolloutPreview>('/rollout/preview', source, 'steps');
 }
 
 export function startRollout(previewId: string) {
-  return clientPost<RolloutRunResponse>({ url: '/rollout/run', params: { previewId } });
+  return post<RolloutRunResponse>('/rollout/run', { previewId }, 'run');
 }
 
 export function continueRollout(runId: string, stepIndex: number) {
-  return clientPost<RolloutRunResponse>({ url: '/rollout/run/continue', params: { runId, stepIndex } });
+  return post<RolloutRunResponse>('/rollout/run/continue', { runId, stepIndex }, 'run');
 }
 
 export function stopRollout(runId: string) {
-  return clientPost<RolloutRunResponse>({ url: '/rollout/run/stop', params: { runId } });
+  return post<RolloutRunResponse>('/rollout/run/stop', { runId }, 'run');
 }
 
 export function resumeRollout(runId: string) {
-  return clientPost<{ yaml: string }>({ url: '/rollout/run/resume', params: { runId } });
+  return post<{ yaml: string }>('/rollout/run/resume', { runId }, 'yaml');
 }
 
 /** The operator explains its refusals (409, 404, 500) in words; `clientPost` keeps them in `type`. */

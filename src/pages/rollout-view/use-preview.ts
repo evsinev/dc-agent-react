@@ -29,10 +29,11 @@ type State = {
 export function usePreview(source: RolloutSource) {
   const [state, setState] = useState<State>({ isLoading: true });
   const lastCall = useRef(0);
+  const isStarting = useRef(false);
   const navigate = useNavigate();
   const key = JSON.stringify(source);
 
-  const check = useCallback(async () => {
+  const load = useCallback(async () => {
     lastCall.current += 1;
     const call = lastCall.current;
     setState({ isLoading: true });
@@ -48,13 +49,24 @@ export function usePreview(source: RolloutSource) {
   }, [key]);
 
   useEffect(() => {
-    check();
+    load();
     return () => {
       lastCall.current += 1;
     };
-  }, [check]);
+  }, [load]);
+
+  /** Not while Run waits for its answer: the answer would be lost, and the next Run would be a second one. */
+  function check() {
+    if (!isStarting.current) {
+      load();
+    }
+  }
 
   async function run() {
+    if (isStarting.current) {
+      return;
+    }
+    isStarting.current = true;
     const call = lastCall.current;
     setState((current) => ({ ...current, isStarting: true, startError: undefined }));
     try {
@@ -66,6 +78,8 @@ export function usePreview(source: RolloutSource) {
       if (call === lastCall.current) {
         setState((current) => ({ ...current, isStarting: false, startError }));
       }
+    } finally {
+      isStarting.current = false;
     }
   }
 

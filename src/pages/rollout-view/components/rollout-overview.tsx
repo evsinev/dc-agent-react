@@ -54,7 +54,7 @@ function commonSettings(preview: RolloutPreview): string | undefined {
   return settings.size > 1 ? 'differ, see the order' : [...settings][0];
 }
 
-type FactsProps = { preview: RolloutPreview; receivedAt: number; onCheck: () => void };
+type FactsProps = { preview: RolloutPreview; receivedAt: number; onCheck?: () => void };
 
 function Facts({ preview, receivedAt, onCheck }: FactsProps) {
   const apps = new Set(preview.steps.map((step) => step.appName).filter(Boolean));
@@ -77,7 +77,7 @@ function Facts({ preview, receivedAt, onCheck }: FactsProps) {
             label: 'Checked',
             value: (
               <>
-                <Age since={receivedAt} /> <Link onFollow={onCheck}>Check again</Link>
+                <Age since={receivedAt} /> {onCheck && <Link onFollow={onCheck}>Check again</Link>}
               </>
             ),
           },
@@ -220,7 +220,7 @@ export default function RolloutOverview({ state }: { state: PreviewState }) {
         <Facts
           preview={preview}
           receivedAt={receivedAt ?? preview.checkedAt}
-          onCheck={onCheck}
+          onCheck={state.isStarting ? undefined : onCheck}
         />
       )}
       {preview.problems.length > 0 && (

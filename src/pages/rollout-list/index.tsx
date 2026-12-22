@@ -119,7 +119,7 @@ export default function RolloutList() {
           {data.interrupted.map((run) => (
             <div key={run.runId}>
               <Link to={routing.rolloutRun.replace(':runId', run.runId)}>{run.title}</Link>, not done:{' '}
-              {run.unfinishedApps.join(', ')}
+              {run.unfinishedSteps.join(', ')}
             </div>
           ))}
         </Alert>

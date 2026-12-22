@@ -7,13 +7,17 @@ import { usePreview } from './use-preview';
 type Pending = { yaml: string; resolve: (preview: RolloutPreview) => void };
 
 const calls: Pending[] = [];
+let failStart: ((error: Error) => void) | undefined;
 
 rstest.mock('@/pages/rollout-list/api/rollouts', () => ({
   previewRollout: ({ yaml }: { yaml: string }) =>
     new Promise<RolloutPreview>((resolve) => {
       calls.push({ yaml, resolve });
     }),
-  startRollout: () => Promise.reject(new Error('lost')),
+  startRollout: () =>
+    new Promise((_, reject) => {
+      failStart = reject;
+    }),
 }));
 
 function answer(call: Pending, previewId: string) {
@@ -57,7 +61,10 @@ test('a failed start stays until the next check', async () => {
   const { result } = renderHook(() => usePreview({ yaml: 'a' }), { wrapper: MemoryRouter });
   await answer(calls[0], 'first');
 
-  await act(() => result.current.run());
+  act(() => {
+    result.current.run();
+  });
+  await act(async () => failStart?.(new Error('lost')));
   expect(result.current.startError).toBeInstanceOf(Error);
   expect(result.current.preview?.previewId).toBe('first');
 
@@ -65,4 +72,21 @@ test('a failed start stays until the next check', async () => {
     result.current.check();
   });
   expect(result.current.startError).toBeUndefined();
+});
+
+test('a check does not replace a preview whose run waits for its answer', async () => {
+  const { result } = renderHook(() => usePreview({ yaml: 'a' }), { wrapper: MemoryRouter });
+  await answer(calls[0], 'first');
+  act(() => {
+    result.current.run();
+  });
+
+  act(() => {
+    result.current.check();
+  });
+  expect(calls).toHaveLength(1);
+  await act(async () => failStart?.(new Error('lost')));
+
+  expect(result.current.preview?.previewId).toBe('first');
+  expect(result.current.startError).toBeInstanceOf(Error);
 });

@@ -4,6 +4,7 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 import {
   type RolloutRun,
   type RolloutRunResponse,
+  type UnfinishedService,
   continueRollout,
   isActive,
   resumeRollout,
@@ -37,7 +38,14 @@ function progressOf(run: RolloutRun): string {
   return `Step ${Math.max(0, current) + 1} of ${run.steps.length}`;
 }
 
-function Result({ run, onResume, isResuming }: { run: RolloutRun; onResume: () => void; isResuming: boolean }) {
+type ResultProps = {
+  run: RolloutRun;
+  unfinished: UnfinishedService[];
+  onResume: () => void;
+  isResuming: boolean;
+};
+
+function Result({ run, unfinished, onResume, isResuming }: ResultProps) {
   if (run.status === 'DONE') {
     return (
       <Alert
@@ -67,8 +75,24 @@ function Result({ run, onResume, isResuming }: { run: RolloutRun; onResume: () =
       }
     >
       {run.message}
+      {unfinished.map((service) => (
+        <div key={`${service.host} ${service.serviceName}`}>
+          <Link to={serviceLink(service)}>
+            {service.serviceName} on {service.host}
+          </Link>{' '}
+          {service.stopped
+            ? 'was stopped by this run and may still be stopped'
+            : 'may run with the files it had before'}
+        </div>
+      ))}
     </Alert>
   );
+}
+
+function serviceLink({ host, serviceName }: UnfinishedService): string {
+  return routing.service
+    .replace(':host', encodeURIComponent(host))
+    .replace(':serviceName', encodeURIComponent(serviceName));
 }
 
 /** One run, live or from the history. */
@@ -186,6 +210,7 @@ export default function RolloutRunPage() {
       {!active && (
         <Result
           run={run}
+          unfinished={data.unfinished}
           onResume={resume}
           isResuming={action === 'resume'}
         />

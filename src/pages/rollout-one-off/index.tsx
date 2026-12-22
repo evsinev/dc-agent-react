@@ -64,7 +64,14 @@ function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
       <Header
         variant="h1"
         description={preview?.title ? 'One-off rollout' : undefined}
-        actions={<Button onClick={onEdit}>Edit YAML</Button>}
+        actions={
+          <Button
+            onClick={onEdit}
+            disabled={state.isStarting}
+          >
+            Edit YAML
+          </Button>
+        }
       >
         {preview?.title ?? 'One-off rollout'}
       </Header>

@@ -30,6 +30,7 @@ test('the list shows statuses and what a one-off run has left behind', async ({ 
   await expect(page.getByText('Invalid file')).toBeVisible();
   await expect(page.getByText('A one-off rollout has left services stopped')).toBeVisible();
   await expect(page.getByText('A restart of the operator has interrupted a one-off rollout')).toBeVisible();
+  await expect(page.getByText('not done: start deploy-agent-1')).toBeVisible();
 
   await page.getByRole('tab', { name: 'One-off history' }).click();
   await expect(page.getByRole('table', { name: 'Runs' }).getByText('Restart of billing')).toBeVisible();
@@ -119,6 +120,32 @@ test('a pasted YAML runs as it is, is stopped, and only the rest is offered', as
   await expect(order.getByText('deploy-agent-1')).toHaveCount(0);
 });
 
+test('settings of a task are used, and kept for the rest', async ({ page }) => {
+  const tasks = 'tasks:\n  deploy-agent: { activate: TERMINATE, verify: { stable: 40s } }\n';
+  await page.goto(link(`title: Tasks\n${DEFAULTS}${tasks}steps:\n  - pause: First\n  - update: deploy-agent-2\n`));
+  const order = page.getByRole('table', { name: 'Order' });
+  await expect(order).toContainText('svc -t');
+  await expect(order).toContainText('runs 40s');
+  await page.getByRole('button', { name: /^Run: / }).click();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Preview the rest' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Continue: Tasks' })).toBeVisible();
+  await expect(order).toContainText('svc -t');
+  await expect(order).toContainText('runs 40s');
+});
+
+test('a failed run names the service it may have left stopped', async ({ page }) => {
+  await page.goto('/dc-operator/rollouts/runs/20261221-101500-0a1b2c3d');
+
+  await expect(page.getByText('may still be stopped')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'deploy-agent on sandbox-1' })).toHaveAttribute(
+    'href',
+    /\/services\/sandbox-1\/deploy-agent$/,
+  );
+});
+
 test('a lost answer to Run is not "not started", and the run page follows again after an outage', async ({ page }) => {
   // the operator gets the request, the browser does not get the answer
   await page.route('**/api/rollout/run', async (route) => {
@@ -140,7 +167,7 @@ test('a lost answer to Run is not "not started", and the run page follows again 
   let isDown = true;
   let failure = 502;
   await page.route('**/api/rollout/run/view', (route) =>
-    isDown ? route.fulfill({ status: failure, body: 'No' }) : route.continue(),
+    isDown ? route.fulfill({ status: failure, body: '<html>No</html>' }) : route.continue(),
   );
   await page.getByRole('link', { name: 'Pasted' }).click();
   await expect(page.getByText('Failed to load the run')).toBeVisible();

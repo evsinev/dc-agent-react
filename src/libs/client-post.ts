@@ -80,7 +80,7 @@ const REDACTED = '***';
 /**
  * A copy of request params safe for `RequestError.detail` — which is logged as soon as the error is
  * created: new api keys (`apiKeys.add[].key`) and header values of a command config
- * (`config.reloadHeaders`, a service token) are replaced. The request itself is sent unchanged.
+ * (`config.reloadHeaders`, a service token) and a one-off rollout (`yaml`) are replaced. The request itself is sent unchanged.
  */
 export function redactSecrets(params: unknown): unknown {
   if (params === null || typeof params !== 'object' || Array.isArray(params)) {
@@ -95,6 +95,10 @@ export function redactSecrets(params: unknown): unknown {
         entry && typeof entry === 'object' ? { ...(entry as object), key: REDACTED } : REDACTED,
       ),
     };
+  }
+  // a rollout from a link or a paste: anything may be in it, and it is long
+  if (typeof copy.yaml === 'string') {
+    copy.yaml = REDACTED;
   }
   const config = copy.config as { reloadHeaders?: unknown } | undefined;
   if (config && typeof config === 'object' && config.reloadHeaders && typeof config.reloadHeaders === 'object') {

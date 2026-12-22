@@ -14,6 +14,7 @@ import {
   mockGitPull,
   serviceViewFor,
 } from './mock-data';
+import { mockRollout } from './mock-rollouts';
 
 // Requests are issued as `${PUBLIC_API_BASE_URL}${path}`; PUBLIC_API_BASE_URL is `/dc-operator/api`.
 const API_PREFIX = '/dc-operator/api';
@@ -31,11 +32,14 @@ function readJsonBody(req: IncomingMessage, cb: (body: Record<string, unknown>) 
     data += chunk;
   });
   req.on('end', () => {
+    let body: Record<string, unknown> = {};
     try {
-      cb(data ? (JSON.parse(data) as Record<string, unknown>) : {});
+      body = data ? (JSON.parse(data) as Record<string, unknown>) : {};
     } catch {
-      cb({});
+      // not JSON: the endpoint says what it misses
     }
+    // outside of `try`: an error of the mock itself must not become a second call without a body
+    cb(body);
   });
 }
 
@@ -94,6 +98,13 @@ export function devMockMiddleware(req: IncomingMessage, res: ServerResponse, nex
     readJsonBody(req, (body) => {
       const result = mockCommandUpdate(typePath, body as CommandWriteBody);
       json(res, result.body, result.status);
+    });
+    return;
+  }
+  if (endpoint.startsWith('/rollout/')) {
+    readJsonBody(req, (body) => {
+      const result = mockRollout(endpoint, body);
+      json(res, result?.body ?? { title: 'Mock endpoint not found' }, result?.status ?? 404);
     });
     return;
   }

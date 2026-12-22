@@ -14,6 +14,22 @@ function buildItems(pathname: string): Crumb[] {
     return [HOME, { text: 'Applications', href: routing.apps }, { text: app.params.appName ?? '', href: pathname }];
   }
 
+  const rollouts = { text: 'Rollouts', href: routing.rollouts };
+  const rollout = matchPath(routing.rollout, pathname);
+  if (rollout) {
+    return [HOME, rollouts, { text: rollout.params.name ?? '', href: pathname }];
+  }
+  if (matchPath(routing.rolloutOneOff, pathname)) {
+    return [HOME, rollouts, { text: 'One-off', href: pathname }];
+  }
+  const rolloutRun = matchPath(routing.rolloutRun, pathname);
+  if (rolloutRun) {
+    return [HOME, rollouts, { text: `Run ${rolloutRun.params.runId}`, href: pathname }];
+  }
+  if (matchPath(routing.rollouts, pathname)) {
+    return [HOME, rollouts];
+  }
+
   const agent = matchPath(routing.agent, pathname);
   if (agent) {
     return [HOME, { text: 'Agents', href: routing.agents }, { text: agent.params.name ?? '', href: pathname }];

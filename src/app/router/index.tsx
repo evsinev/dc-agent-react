@@ -9,6 +9,10 @@ import DcAgentView from '@/pages/dc-agent-view';
 import Git from '@/pages/git';
 import LogsPage from '@/pages/logs';
 import NotFound from '@/pages/not-found';
+import RolloutList from '@/pages/rollout-list';
+import RolloutOneOff from '@/pages/rollout-one-off';
+import RolloutRunPage from '@/pages/rollout-run';
+import RolloutView from '@/pages/rollout-view';
 import ServiceList from '@/pages/service-list';
 import ServiceViewPage from '@/pages/service-view';
 import TestPage from '@/pages/test';
@@ -25,6 +29,22 @@ export default function Router() {
       <Route
         path={routing.app}
         element={<AppView showAppInfo={true} />}
+      />
+      <Route
+        path={routing.rollouts}
+        Component={RolloutList}
+      />
+      <Route
+        path={routing.rollout}
+        Component={RolloutView}
+      />
+      <Route
+        path={routing.rolloutOneOff}
+        Component={RolloutOneOff}
+      />
+      <Route
+        path={routing.rolloutRun}
+        Component={RolloutRunPage}
       />
       <Route
         path={routing.services}

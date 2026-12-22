@@ -9,7 +9,7 @@ import routing from '@routing';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useSWRConfig } from 'swr';
-import { rolloutErrorMessage, statusVersion, useRolloutList } from './api/rollouts';
+import { isStatusOrHistory, rolloutErrorMessage, statusVersion, useRolloutList } from './api/rollouts';
 import RolloutTable from './components/rollout-table';
 import RunHistoryTable from './components/run-history-table';
 import UnfinishedAlert from './components/unfinished-alert';
@@ -46,12 +46,7 @@ export default function RolloutList() {
   const [activeTab, setActiveTab] = useState(getQueryParam(TAB_QUERY_PARAM) === HISTORY_TAB ? HISTORY_TAB : 'git');
 
   async function refresh() {
-    await Promise.all([
-      mutate(),
-      mutateKeys(
-        (key) => Array.isArray(key) && (key[0] === '/rollout/runs' || String(key[0]).startsWith('/rollout/status/')),
-      ),
-    ]);
+    await Promise.all([mutate(), mutateKeys(isStatusOrHistory)]);
   }
 
   async function pullAndRefresh() {

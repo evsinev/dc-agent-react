@@ -109,13 +109,14 @@ export default function RolloutRunPage() {
     setAction(kind);
     setActionError(undefined);
     try {
-      await mutate(call(), { revalidate: false });
+      // not mutate(call()): until its answer comes, SWR would drop what polling has got
+      await call();
     } catch (failure) {
       setActionError(rolloutErrorMessage(failure));
-      await mutate();
     } finally {
       setAction(undefined);
     }
+    await mutate();
   }
 
   function openOneOff(yaml: string) {

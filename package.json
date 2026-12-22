@@ -45,7 +45,8 @@
     "@types/react-dom": "19.0.4",
     "@types/uuid": "9.0.8",
     "jsdom": "29.1.1",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "yaml": "2.9.1"
   },
   "dependenciesJustification": {
     "@cloudscape-design/code-view": "A component for displaying code snippets with syntax highlighting and formatting, improving readability and presentation of code in applications.",

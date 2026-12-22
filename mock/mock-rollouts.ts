@@ -1,3 +1,4 @@
+import { type YAMLMap, isSeq, parseDocument } from 'yaml';
 import type {
   ChangeGroup,
   RolloutPreview,
@@ -98,41 +99,27 @@ function secondsOf(duration: string): number {
   return Number(minutes) * 60 + Number(seconds);
 }
 
-type Parts = { defaults: string; task: string; steps: { line: number; text: string }[]; head: string };
+type Settings = { activate?: string; verify?: { stable?: string; timeout?: string } };
 
-/** The mock does not parse YAML, it only cuts it: every app is of the task deploy-agent. */
-function partsOf(yaml: string): Parts {
-  const lines = yaml.split('\n');
-  const starts = lines.flatMap((text, index) => (/^ *- \w+:/.test(text) ? [index] : []));
-  const head = lines.slice(0, starts[0] ?? 0).join('\n');
-  return {
-    head,
-    defaults: /^defaults:.*(?:\n +.*)*/m.exec(head)?.[0] ?? '',
-    task: /^ {2}deploy-agent:.*(?:\n {3,}.*)*/m.exec(head)?.[0] ?? '',
-    steps: starts.map((start, index) => ({
-      line: start + 1,
-      text: lines
-        .slice(start, starts[index + 1])
-        .join('\n')
-        .trimEnd(),
-    })),
-  };
-}
-
-/** The most specific value wins: the step, its task, the defaults. */
-function settingOf(name: string, levels: string[]): string | undefined {
-  const pattern = new RegExp(`\\b${name}: *(\\w+)`);
-  return levels.map((level) => pattern.exec(level)?.[1]).find((value) => value !== undefined);
-}
-
-/** The steps of this very YAML. */
+/** The steps of this very YAML; the format is checked by the operator, not here. Every app is of the task deploy-agent. */
 function stepsOf(yaml: string): RolloutStep[] {
-  const { steps, task, defaults } = partsOf(yaml);
-  return steps.map(({ line, text }) => {
-    const [, action, value] = /^ *- (\w+): *"?([^"\n]*)"?/.exec(text) ?? [];
-    const levels = [text, task, defaults];
-    const activate = settingOf('activate', levels);
-    const verify = `runs ${settingOf('stable', levels)}, within ${settingOf('timeout', levels) ?? '2m'}`;
+  const document = parseDocument(yaml);
+  const file = (document.toJS() ?? {}) as { defaults?: Settings; tasks?: Record<string, Settings>; steps?: unknown };
+  const items = document.get('steps');
+  if (!isSeq(items)) {
+    return [];
+  }
+  return items.items.map((item) => {
+    const step = (item as YAMLMap).toJSON() as Settings & Record<string, string>;
+    const [action] = Object.keys(step);
+    const value = String(step[action]);
+    const line = yaml.slice(0, (item as YAMLMap).range?.[0]).split('\n').length;
+    // the most specific value wins
+    const levels = [step, file.tasks?.['deploy-agent'], file.defaults];
+    const activate = levels.map((level) => level?.activate).find(Boolean);
+    const stable = levels.map((level) => level?.verify?.stable).find(Boolean);
+    const timeout = levels.map((level) => level?.verify?.timeout).find(Boolean) ?? '2m';
+    const verify = `runs ${stable}, within ${timeout}`;
     switch (action) {
       case 'pause':
         return otherStep(line, 'PAUSE', { text: value });
@@ -442,12 +429,15 @@ function resultText(run: RolloutRun): string {
 
 /** The apps this run has not got to, with their settings as they were written. */
 function resumeYaml(run: RolloutRun): string {
-  const { head, steps } = partsOf(run.yaml);
-  const left = run.steps.filter((step) => step.appName && step.status !== 'DONE' && step.status !== 'SKIPPED');
-  const texts = steps.filter(({ line }) => left.some((step) => step.line === line)).map(({ text }) => text);
-  return texts.length === 0
-    ? ''
-    : `${head.replace(/^title:.*$/m, `title: "Continue: ${run.title}"`)}\n${texts.join('\n')}\n`;
+  const document = parseDocument(run.yaml);
+  const items = document.get('steps');
+  const isLeft = (step: RolloutStep) => step.appName && step.status !== 'DONE' && step.status !== 'SKIPPED';
+  if (!isSeq(items) || !run.steps.some(isLeft)) {
+    return '';
+  }
+  items.items = items.items.filter((_, index) => isLeft(run.steps[index]));
+  document.set('title', `Continue: ${run.title}`);
+  return document.toString();
 }
 
 /** One thing happens per poll. */

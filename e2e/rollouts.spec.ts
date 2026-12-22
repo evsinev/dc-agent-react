@@ -121,7 +121,7 @@ test('a pasted YAML runs as it is, is stopped, and only the rest is offered', as
 });
 
 test('settings of a task are used, and kept for the rest', async ({ page }) => {
-  const tasks = 'tasks:\n  deploy-agent: { activate: TERMINATE, verify: { stable: 40s } }\n';
+  const tasks = 'tasks: { deploy-agent: { activate: TERMINATE, verify: { stable: 40s } } }\n';
   await page.goto(link(`title: Tasks\n${DEFAULTS}${tasks}steps:\n  - pause: First\n  - update: deploy-agent-2\n`));
   const order = page.getByRole('table', { name: 'Order' });
   await expect(order).toContainText('svc -t');
@@ -134,6 +134,24 @@ test('settings of a task are used, and kept for the rest', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Continue: Tasks' })).toBeVisible();
   await expect(order).toContainText('svc -t');
   await expect(order).toContainText('runs 40s');
+});
+
+test('a run is followed while the answer to Continue is late', async ({ page }) => {
+  let release = () => {};
+  const late = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/rollout/run/continue', async (route) => {
+    const response = await route.fetch();
+    await late;
+    await route.fulfill({ response });
+  });
+  await page.goto(link(`title: Late\n${DEFAULTS}steps:\n  - pause: First\n  - update: deploy-agent-2\n`));
+  await page.getByRole('button', { name: /^Run: / }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+
+  await expect(page.getByText('1 updated')).toBeVisible({ timeout: 15_000 });
+  release();
 });
 
 test('a failed run names the service it may have left stopped', async ({ page }) => {

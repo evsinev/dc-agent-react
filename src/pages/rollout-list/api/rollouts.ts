@@ -170,13 +170,15 @@ export type RolloutRunResponse = {
 /** A rollout from git or a one-off YAML. */
 export type RolloutSource = { name: string } | { yaml: string };
 
+type Fields = Record<string, unknown>;
+
 /**
  * A proxy may answer 200 with a page of its own, e.g. a login form. It is an error like any other,
- * not a run or a list without fields.
+ * not a run or a list without the fields that polling and pages read.
  */
-async function post<T extends object>(url: string, params: object, field: keyof T & string): Promise<T> {
+async function post<T extends object>(url: string, params: object, isExpected: (answer: Fields) => boolean) {
   const answer: unknown = await clientPost<unknown>({ url, params });
-  if (answer === null || typeof answer !== 'object' || !(field in answer)) {
+  if (!isFields(answer) || !isExpected(answer)) {
     throw new RequestError({
       title: 'Not an answer of the operator',
       type: 'Unexpected answer',
@@ -184,6 +186,31 @@ async function post<T extends object>(url: string, params: object, field: keyof 
     });
   }
   return answer as T;
+}
+
+function isFields(value: unknown): value is Fields {
+  return value !== null && typeof value === 'object';
+}
+
+const RUN_STATUSES: readonly unknown[] = [
+  'RUNNING',
+  'PAUSED',
+  'DONE',
+  'FAILED',
+  'STOPPED',
+  'INTERRUPTED',
+] satisfies RunStatus[];
+
+function hasRun({ run, unfinished }: Fields): boolean {
+  return isFields(run) && RUN_STATUSES.includes(run.status) && Array.isArray(run.steps) && Array.isArray(unfinished);
+}
+
+function hasList({ rollouts, unfinished, interrupted, ignoredFiles }: Fields): boolean {
+  return [rollouts, unfinished, interrupted, ignoredFiles].every(Array.isArray);
+}
+
+function hasPreview({ steps, problems, warnings, changes, head }: Fields): boolean {
+  return [steps, problems, warnings, changes].every(Array.isArray) && isFields(head);
 }
 
 const POLL_MS = 1000;
@@ -222,10 +249,15 @@ export function isActive(status: RunStatus): boolean {
 }
 
 export function useRolloutList() {
-  return useSWR('/rollout/list', (url) => post<RolloutListResponse>(url, {}, 'rollouts'), {
+  return useSWR('/rollout/list', (url) => post<RolloutListResponse>(url, {}, hasList), {
     ...FOLLOW,
     refreshInterval: LIST_REFRESH_MS,
   });
+}
+
+/** SWR keys of everything the list page shows besides the list itself. */
+export function isStatusOrHistory(key: unknown): boolean {
+  return (Array.isArray(key) && key[0] === '/rollout/runs') || String(key).startsWith('/rollout/status/');
 }
 
 /** What a status depends on and the list can see: another commit, a run, a service stopped or waiting for a restart. */
@@ -242,7 +274,7 @@ export function statusVersion(list: RolloutListResponse): string {
 export function useRolloutStatus(name: string, version: string) {
   const swr = useSWR(
     `/rollout/status/${encodeURIComponent(name)}`,
-    (url) => post<RolloutStatusResponse>(url, { name }, 'status'),
+    (url) => post<RolloutStatusResponse>(url, { name }, ({ status }) => typeof status === 'string'),
     { refreshInterval: (data) => (data?.status === 'RUNNING' ? LIST_REFRESH_MS : 0) },
   );
   const { mutate } = swr;
@@ -257,38 +289,42 @@ export function useRolloutStatus(name: string, version: string) {
 }
 
 export function useRolloutRuns(name?: string) {
-  return useSWR(['/rollout/runs', name], ([url]) => post<{ runs: RunSummary[] }>(url, { name }, 'runs'), {
-    ...FOLLOW,
-    refreshInterval: LIST_REFRESH_MS,
-  });
+  return useSWR(
+    ['/rollout/runs', name],
+    ([url]) => post<{ runs: RunSummary[] }>(url, { name }, ({ runs }) => Array.isArray(runs)),
+    {
+      ...FOLLOW,
+      refreshInterval: LIST_REFRESH_MS,
+    },
+  );
 }
 
 /** Follows the run until it ends. */
 export function useRolloutRun(runId: string) {
-  return useSWR(['/rollout/run/view', runId], ([url]) => post<RolloutRunResponse>(url, { runId }, 'run'), {
+  return useSWR(['/rollout/run/view', runId], ([url]) => post<RolloutRunResponse>(url, { runId }, hasRun), {
     ...FOLLOW,
     refreshInterval: (data) => (!data || isActive(data.run.status) ? POLL_MS : 0),
   });
 }
 
 export function previewRollout(source: RolloutSource) {
-  return post<RolloutPreview>('/rollout/preview', source, 'steps');
+  return post<RolloutPreview>('/rollout/preview', source, hasPreview);
 }
 
 export function startRollout(previewId: string) {
-  return post<RolloutRunResponse>('/rollout/run', { previewId }, 'run');
+  return post<RolloutRunResponse>('/rollout/run', { previewId }, hasRun);
 }
 
 export function continueRollout(runId: string, stepIndex: number) {
-  return post<RolloutRunResponse>('/rollout/run/continue', { runId, stepIndex }, 'run');
+  return post<RolloutRunResponse>('/rollout/run/continue', { runId, stepIndex }, hasRun);
 }
 
 export function stopRollout(runId: string) {
-  return post<RolloutRunResponse>('/rollout/run/stop', { runId }, 'run');
+  return post<RolloutRunResponse>('/rollout/run/stop', { runId }, hasRun);
 }
 
 export function resumeRollout(runId: string) {
-  return post<{ yaml: string }>('/rollout/run/resume', { runId }, 'yaml');
+  return post<{ yaml: string }>('/rollout/run/resume', { runId }, ({ yaml }) => typeof yaml === 'string');
 }
 
 /** The operator explains its refusals (409, 404, 500) in words; `clientPost` keeps them in `type`. */

@@ -14,7 +14,8 @@ export default function RolloutView() {
   const { name = '' } = useParams();
   useDocumentTitle(`Rollout ${name}`);
   const source = useMemo<RolloutSource>(() => ({ name }), [name]);
-  const { preview, receivedAt, error, isLoading, check } = usePreview(source);
+  const state = usePreview(source);
+  const { preview } = state;
   const active = useRolloutList().data?.active;
 
   return (
@@ -36,15 +37,7 @@ export default function RolloutView() {
           {
             id: 'overview',
             label: 'Overview',
-            content: (
-              <RolloutOverview
-                preview={preview}
-                receivedAt={receivedAt}
-                isLoading={isLoading}
-                error={error}
-                onCheck={check}
-              />
-            ),
+            content: <RolloutOverview state={state} />,
           },
           {
             id: 'yaml',

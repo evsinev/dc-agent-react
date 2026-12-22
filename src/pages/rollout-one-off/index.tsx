@@ -55,7 +55,8 @@ function PasteForm({ initial, onPreview }: { initial: string; onPreview: (yaml: 
 
 function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
   const source = useMemo<RolloutSource>(() => ({ yaml }), [yaml]);
-  const { preview, receivedAt, error, isLoading, check } = usePreview(source);
+  const state = usePreview(source);
+  const { preview } = state;
   useDocumentTitle(preview?.title ? `One-off: ${preview.title}` : 'One-off rollout');
 
   return (
@@ -75,15 +76,7 @@ function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
           {
             id: 'overview',
             label: 'Overview',
-            content: (
-              <RolloutOverview
-                preview={preview}
-                receivedAt={receivedAt}
-                isLoading={isLoading}
-                error={error}
-                onCheck={check}
-              />
-            ),
+            content: <RolloutOverview state={state} />,
           },
           { id: 'yaml', label: 'YAML', content: <YamlView yaml={yaml} /> },
         ]}

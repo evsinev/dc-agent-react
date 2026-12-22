@@ -26,6 +26,8 @@ export type RunSummary = {
   startedAt: number;
   finishedAt: number;
   apps: string[];
+  /** Those with a step that was not done. */
+  unfinishedApps: string[];
 };
 
 export type RolloutListItem = {
@@ -53,8 +55,10 @@ export type RolloutListResponse = {
   ignoredFiles: string[];
   active?: RunSummary;
   unfinished: UnfinishedService[];
-  /** The last one-off run when a restart of the operator has interrupted it. */
-  interrupted?: RunSummary;
+  /** Changes with every note about a stopped service or a pending restart. */
+  marksVersion: string;
+  /** One-off runs cut by a restart of the operator, whose rest nobody has done since. */
+  interrupted: RunSummary[];
 };
 
 export type RolloutStatusType =
@@ -168,12 +172,12 @@ const LIST_REFRESH_MS = 5000;
 
 /**
  * SWR stops polling at the first error, and retries are off for the app. What is followed live has to
- * come back by itself: the operator may be restarting. An answer 4xx will not change.
+ * come back by itself: the operator may be restarting, a proxy may be busy.
  */
 const FOLLOW: SWRConfiguration = {
   shouldRetryOnError: true,
   onErrorRetry: (error, _key, _config, revalidate, { retryCount }) => {
-    if (!isRefusal(error)) {
+    if (!isGone(error)) {
       setTimeout(() => revalidate({ retryCount }), LIST_REFRESH_MS);
     }
   },
@@ -181,7 +185,17 @@ const FOLLOW: SWRConfiguration = {
 
 /** The operator has answered and has not done it. Without this nobody knows what a lost request has done. */
 export function isRefusal(error: unknown): boolean {
-  return error instanceof RequestError && error.status !== undefined && error.status >= 400 && error.status < 500;
+  const status = statusOf(error);
+  return status >= 400 && status < 500 && status !== 408;
+}
+
+/** Asking again will not help. */
+function isGone(error: unknown): boolean {
+  return [400, 404].includes(statusOf(error));
+}
+
+function statusOf(error: unknown): number {
+  return (error instanceof RequestError && error.status) || 0;
 }
 
 export function isActive(status: RunStatus): boolean {
@@ -195,12 +209,11 @@ export function useRolloutList() {
   });
 }
 
-/** What a status depends on and the list can see: another commit, a run that has started or ended. */
+/** What a status depends on and the list can see: another commit, a run, a service stopped or waiting for a restart. */
 export function statusVersion(list: RolloutListResponse): string {
   const runs = [list.active, ...list.rollouts.map((rollout) => rollout.lastRun)];
   const last = runs.map((run) => (run ? `${run.runId} ${run.status}` : '')).join();
-  const unfinished = list.unfinished.map((service) => `${service.runId} ${service.appName}`).join();
-  return [list.head?.commit, last, unfinished].join('|');
+  return [list.head?.commit, list.marksVersion, last].join('|');
 }
 
 /** Asks every agent of the rollout, so it is refreshed only on focus, with a new `version` and while it is running. */

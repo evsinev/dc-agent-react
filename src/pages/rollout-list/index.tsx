@@ -111,13 +111,17 @@ export default function RolloutList() {
         </Alert>
       )}
       {data && data.unfinished.length > 0 && <UnfinishedAlert services={data.unfinished} />}
-      {data?.interrupted && (
+      {data && data.interrupted.length > 0 && (
         <Alert
           type="warning"
           header="A restart of the operator has interrupted a one-off rollout"
         >
-          <Link to={routing.rolloutRun.replace(':runId', data.interrupted.runId)}>{data.interrupted.title}</Link>
-          {data.interrupted.message ? `: ${data.interrupted.message}` : ''}
+          {data.interrupted.map((run) => (
+            <div key={run.runId}>
+              <Link to={routing.rolloutRun.replace(':runId', run.runId)}>{run.title}</Link>, not done:{' '}
+              {run.unfinishedApps.join(', ')}
+            </div>
+          ))}
         </Alert>
       )}
       {data && data.ignoredFiles.length > 0 && (

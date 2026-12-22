@@ -7,7 +7,7 @@ import RolloutOverview from './rollout-overview';
 
 rstest.mock('@/libs/logger', () => ({ default: () => {} }));
 
-const noop = () => {};
+const noopAsync = async () => {};
 
 function previewOf(name: string): RolloutPreview {
   return mockRollout('/rollout/preview', { name })?.body as RolloutPreview;
@@ -16,11 +16,7 @@ function previewOf(name: string): RolloutPreview {
 function show(preview: RolloutPreview) {
   return render(
     <MemoryRouter>
-      <RolloutOverview
-        preview={preview}
-        isLoading={false}
-        onCheck={noop}
-      />
+      <RolloutOverview state={{ preview, isLoading: false, check: noopAsync, run: noopAsync }} />
     </MemoryRouter>,
   );
 }
@@ -79,14 +75,28 @@ describe('RolloutOverview', () => {
     expect(screen.getByText(/not the whole picture/)).toBeTruthy();
   });
 
+  test('one host of five that differs is named before the diffs', () => {
+    const preview = previewOf('deploy-agents');
+    const only = { ...preview.changes[0], apps: preview.changes[0].apps.slice(0, 1), taskApps: 1 };
+    show({ ...preview, changes: [only] });
+
+    expect(screen.getByText('1 of 3')).toBeTruthy();
+    const warning = screen.getByText(/only deploy-agent-1 on sandbox-1/);
+    const diffs = screen.getByRole('heading', { name: 'What changes' });
+    expect(warning.compareDocumentPosition(diffs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   test('the age is of the check, not of the tab', () => {
     render(
       <MemoryRouter>
         <RolloutOverview
-          preview={previewOf('deploy-agents')}
-          receivedAt={Date.now() - 20 * 60_000}
-          isLoading={false}
-          onCheck={noop}
+          state={{
+            preview: previewOf('deploy-agents'),
+            receivedAt: Date.now() - 20 * 60_000,
+            isLoading: false,
+            check: noopAsync,
+            run: noopAsync,
+          }}
         />
       </MemoryRouter>,
     );

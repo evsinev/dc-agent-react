@@ -23,9 +23,9 @@ function appsOf(group: ChangeGroup): string {
   return group.apps.map((app) => `${app.appName} on ${app.host}`).join(', ');
 }
 
-/** `total` counts apps that already match too: "1 of 5" is not "all". */
+/** @param total apps of the task in the rollout, with those that already match: "1 of 5" is not "all" */
 function Group({ group, total }: { group: ChangeGroup; total: number }) {
-  const isDifferent = group.apps.length < group.taskApps;
+  const isDifferent = group.apps.length < total;
   return (
     <ExpandableSection
       variant="footer"
@@ -64,9 +64,14 @@ function Group({ group, total }: { group: ChangeGroup; total: number }) {
 
 const MAX_DIFFERENCES = 5;
 
-/** Updated apps of one task are expected to get the same changes; said before the first diff. */
-export function HostDifferences({ changes }: { changes: ChangeGroup[] }) {
-  const different = changes.filter((group) => group.apps.length < group.taskApps);
+/** How many apps of the task the rollout updates, with those that already match. */
+function updatesOf(steps: RolloutStep[], task: string): number {
+  return steps.filter((step) => step.type === 'UPDATE' && step.taskName === task).length;
+}
+
+/** Apps of one task are expected to get the same changes; a host that differs is named before the first diff. */
+export function HostDifferences({ changes, steps }: { changes: ChangeGroup[]; steps: RolloutStep[] }) {
+  const different = changes.filter((group) => group.apps.length < updatesOf(steps, group.taskName));
   if (different.length === 0) {
     return null;
   }
@@ -106,7 +111,6 @@ export default function ChangeGroups({ changes, steps, isIncomplete }: Props) {
   if (changes.length === 0) {
     return incomplete || <Box color="text-body-secondary">No files change.</Box>;
   }
-  const updatesOf = (task: string) => steps.filter((step) => step.type === 'UPDATE' && step.taskName === task).length;
   const tasks = [...new Set(changes.map((change) => change.taskName))];
   return (
     <SpaceBetween size="m">
@@ -120,7 +124,7 @@ export default function ChangeGroups({ changes, steps, isIncomplete }: Props) {
               <Group
                 key={index}
                 group={group}
-                total={updatesOf(task)}
+                total={updatesOf(steps, task)}
               />
             ))}
         </div>

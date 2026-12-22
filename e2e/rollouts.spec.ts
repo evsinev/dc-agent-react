@@ -5,7 +5,7 @@ test.describe.configure({ mode: 'serial' });
 
 const DEFAULTS = 'defaults: { activate: HANGUP, verify: { stable: 5s } }\n';
 const ONE_OFF = `title: Update <b>api</b>\n${DEFAULTS}steps:\n  - update: deploy-agent-2\n`;
-const PASTED = `title: Pasted\n${DEFAULTS}steps:\n  - update: deploy-agent-1\n  - pause: "Look at it"\n  - update: deploy-agent-2\n  - start: deploy-agent-3\n`;
+const PASTED = `title: Pasted\n${DEFAULTS}steps:\n  - update: deploy-agent-1\n    activate: STOP_START\n    verify: { stable: 30s }\n  - pause: "Look at it"\n  - update: deploy-agent-2\n  - start: deploy-agent-3\n`;
 
 function link(yaml: string): string {
   return `/dc-operator/rollouts/one-off#y=${Buffer.from(yaml).toString('base64url')}`;
@@ -95,13 +95,18 @@ test('a pasted YAML runs as it is, is stopped, and only the rest is offered', as
   });
   await page.goto('/dc-operator/rollouts/one-off');
   await page.getByRole('textbox', { name: 'YAML' }).fill(PASTED);
+  const answer = page.waitForResponse('**/api/rollout/preview');
   await page.getByRole('button', { name: 'Preview' }).click();
+  const { previewId } = await (await answer).json();
+  const first = page.getByRole('table', { name: 'Order' }).getByRole('row').nth(1);
+  await expect(first).toContainText('svc -d, write files, svc -u');
+  await expect(first).toContainText('runs 30s');
   await page.getByRole('button', { name: 'Run: update 2 apps, start 1 app' }).click();
 
   await expect(page.getByText('Look at it')).toBeVisible();
   await expect(page.getByText('Start deploy-agent-3 on sandbox-3')).toBeVisible();
   expect(bodies[0]).toEqual({ yaml: PASTED });
-  expect(bodies.at(-1)).toEqual({ previewId: expect.stringMatching(/^preview-/) });
+  expect(bodies.at(-1)).toEqual({ previewId });
 
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
   await page.getByRole('button', { name: 'Stop' }).click();
@@ -126,10 +131,16 @@ test('a lost answer to Run is not "not started", and the run page follows again 
   await expect(page.getByText('It is not known whether the run has started')).toBeVisible();
   await expect(page.getByText('Not started', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Run: / })).toBeDisabled();
+  // it is not forgotten with the tab
+  await page.getByRole('tab', { name: 'YAML' }).click();
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(page.getByText('It is not known whether the run has started')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Run: / })).toBeDisabled();
 
   let isDown = true;
+  let failure = 502;
   await page.route('**/api/rollout/run/view', (route) =>
-    isDown ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue(),
+    isDown ? route.fulfill({ status: failure, body: 'No' }) : route.continue(),
   );
   await page.getByRole('link', { name: 'Pasted' }).click();
   await expect(page.getByText('Failed to load the run')).toBeVisible();
@@ -137,6 +148,7 @@ test('a lost answer to Run is not "not started", and the run page follows again 
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 15_000 });
 
   isDown = true;
+  failure = 429;
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText('The operator does not answer')).toBeVisible();
   isDown = false;

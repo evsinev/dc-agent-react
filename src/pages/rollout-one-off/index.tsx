@@ -60,7 +60,7 @@ function OneOffPreview({ yaml, onEdit }: { yaml: string; onEdit: () => void }) {
     <SpaceBetween size="l">
       <Header
         variant="h1"
-        description="One-off rollout"
+        description={preview?.title ? 'One-off rollout' : undefined}
         actions={<Button onClick={onEdit}>Edit YAML</Button>}
       >
         {preview?.title ?? 'One-off rollout'}

@@ -51,13 +51,13 @@ function Problems({ problems }: { problems: RolloutProblem[] }) {
 }
 
 /** "HANGUP; a new process runs 5s, within 2m" — only when it is the same for every update. */
-function commonSettings(preview: RolloutPreview): string {
+function commonSettings(preview: RolloutPreview): string | undefined {
   const settings = new Set(
     preview.steps
       .filter((step) => step.type === 'UPDATE' && step.effect !== 'SKIP')
       .map((step) => [step.activate, step.verify].filter(Boolean).join('; ')),
   );
-  return settings.size === 1 ? [...settings][0] : 'differ, see the order';
+  return settings.size > 1 ? 'differ, see the order' : [...settings][0];
 }
 
 function Facts({ preview, onCheck }: { preview: RolloutPreview; onCheck: () => void }) {
@@ -66,6 +66,7 @@ function Facts({ preview, onCheck }: { preview: RolloutPreview; onCheck: () => v
   const apps = new Set(preview.steps.map((step) => step.appName).filter(Boolean));
   const hosts = new Set(preview.steps.map((step) => step.host).filter(Boolean));
   const skipped = preview.steps.filter((step) => step.effect === 'SKIP').length;
+  const updates = commonSettings(preview);
   return (
     <Container>
       <DefinitionList
@@ -76,7 +77,7 @@ function Facts({ preview, onCheck }: { preview: RolloutPreview; onCheck: () => v
           { label: 'Will do', value: preview.summary || 'nothing' },
           { label: 'Apps', value: `${apps.size} on ${hosts.size} ${hosts.size === 1 ? 'host' : 'hosts'}` },
           { label: 'Skipped', value: skipped === 0 ? 'none' : `${skipped} ${skipped === 1 ? 'step' : 'steps'}` },
-          { label: 'Updates', value: commonSettings(preview) },
+          ...(updates ? [{ label: 'Updates', value: updates }] : []),
           { label: 'Commit', value: `${preview.head.commit.slice(0, 7)} ${preview.head.shortMessage}` },
           {
             label: 'Checked',

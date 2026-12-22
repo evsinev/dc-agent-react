@@ -30,7 +30,7 @@ test('the list shows statuses and what a one-off run has left behind', async ({ 
   await expect(page.getByText('Invalid file')).toBeVisible();
   await expect(page.getByText('A one-off rollout has left services stopped')).toBeVisible();
   await expect(page.getByText('A restart of the operator has interrupted a one-off rollout')).toBeVisible();
-  await expect(page.getByText('not done: start deploy-agent-1')).toBeVisible();
+  await expect(page.getByText('not done: start deploy-agent-1 (deploy-agent on sandbox-1)')).toBeVisible();
 
   await page.getByRole('tab', { name: 'One-off history' }).click();
   await expect(page.getByRole('table', { name: 'Runs' }).getByText('Restart of billing')).toBeVisible();
@@ -146,12 +146,21 @@ test('a run is followed while the answer to Continue is late', async ({ page }) 
     await late;
     await route.fulfill({ response });
   });
-  await page.goto(link(`title: Late\n${DEFAULTS}steps:\n  - pause: First\n  - update: deploy-agent-2\n`));
+  await page.goto(
+    link(
+      `title: Late\n${DEFAULTS}steps:\n  - pause: First\n  - update: deploy-agent-2\n  - pause: Second\n  - update: deploy-agent-1\n`,
+    ),
+  );
   await page.getByRole('button', { name: /^Run: / }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
+  const next = page.getByRole('button', { name: 'Continue' });
+  await next.click();
 
-  await expect(page.getByText('1 updated')).toBeVisible({ timeout: 15_000 });
+  // the second pause has a button of its own
+  await expect(page.getByText('a new process runs', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await next.click();
+  await expect(page.getByText('2 updated')).toBeVisible({ timeout: 15_000 });
   release();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a failed run names the service it may have left stopped', async ({ page }) => {

@@ -3,6 +3,7 @@ import { errorMessage } from '@/components/error/components/load-error';
 import { RequestError } from '@/components/error/models/error-model';
 import { clientPost } from '@/libs/client-post';
 import useSWR, { type SWRConfiguration } from 'swr';
+import * as z from 'zod';
 
 // Fields that are null on the operator are absent in its JSON.
 
@@ -27,7 +28,7 @@ export type RunSummary = {
   startedAt: number;
   finishedAt: number;
   apps: string[];
-  /** Like `update api-1`. */
+  /** Like `update api-1 (api on host-1)`. */
   unfinishedSteps: string[];
 };
 
@@ -170,48 +171,66 @@ export type RolloutRunResponse = {
 /** A rollout from git or a one-off YAML. */
 export type RolloutSource = { name: string } | { yaml: string };
 
-type Fields = Record<string, unknown>;
-
 /**
  * A proxy may answer 200 with a page of its own, e.g. a login form. It is an error like any other,
  * not a run or a list without the fields that polling and pages read.
  */
-async function post<T extends object>(url: string, params: object, isExpected: (answer: Fields) => boolean) {
-  const answer: unknown = await clientPost<unknown>({ url, params });
-  if (!isFields(answer) || !isExpected(answer)) {
+async function post<T extends object>(url: string, params: object, expected: z.ZodType): Promise<T> {
+  const answer = await clientPost<T>({ url, params });
+  if (!expected.safeParse(answer).success) {
     throw new RequestError({
       title: 'Not an answer of the operator',
       type: 'Unexpected answer',
       detail: { path: url },
     });
   }
-  return answer as T;
+  return answer;
 }
 
-function isFields(value: unknown): value is Fields {
-  return value !== null && typeof value === 'object';
-}
-
-const RUN_STATUSES: readonly unknown[] = [
+// Only what a page cannot be drawn without: the types above say the rest.
+const ITEMS = z.array(z.object({}));
+const RUN_STATUS = z.enum([
   'RUNNING',
   'PAUSED',
   'DONE',
   'FAILED',
   'STOPPED',
   'INTERRUPTED',
-] satisfies RunStatus[];
+]) satisfies z.ZodType<RunStatus>;
+const STEP = z.object({
+  type: z.enum(['UPDATE', 'STOP', 'START', 'PAUSE', 'WAIT']) satisfies z.ZodType<RolloutStep['type']>,
+  status: z.enum(['PENDING', 'RUNNING', 'PAUSED', 'DONE', 'SKIPPED', 'FAILED']) satisfies z.ZodType<StepStatus>,
+});
+const CHANGES = z.array(z.object({ path: z.string(), diff: z.array(z.string()), apps: ITEMS }));
 
-function hasRun({ run, unfinished }: Fields): boolean {
-  return isFields(run) && RUN_STATUSES.includes(run.status) && Array.isArray(run.steps) && Array.isArray(unfinished);
-}
-
-function hasList({ rollouts, unfinished, interrupted, ignoredFiles }: Fields): boolean {
-  return [rollouts, unfinished, interrupted, ignoredFiles].every(Array.isArray);
-}
-
-function hasPreview({ steps, problems, warnings, changes, head }: Fields): boolean {
-  return [steps, problems, warnings, changes].every(Array.isArray) && isFields(head);
-}
+const RUN = z.object({
+  run: z.object({
+    status: RUN_STATUS,
+    title: z.string(),
+    yaml: z.string(),
+    commit: z.string(),
+    steps: z.array(STEP),
+    changes: CHANGES,
+  }),
+  unfinished: ITEMS,
+});
+const PREVIEW = z.object({
+  yaml: z.string(),
+  head: z.object({ commit: z.string() }),
+  steps: z.array(STEP),
+  changes: CHANGES,
+  problems: ITEMS,
+  warnings: ITEMS,
+  uncommitted: z.array(z.string()),
+  checks: ITEMS,
+});
+const LIST = z.object({
+  rollouts: ITEMS,
+  unfinished: ITEMS,
+  interrupted: z.array(z.object({ unfinishedSteps: z.array(z.string()) })),
+  ignoredFiles: z.array(z.string()),
+});
+const RUNS = z.object({ runs: z.array(z.object({ runId: z.string(), status: RUN_STATUS })) });
 
 const POLL_MS = 1000;
 const LIST_REFRESH_MS = 5000;
@@ -249,7 +268,7 @@ export function isActive(status: RunStatus): boolean {
 }
 
 export function useRolloutList() {
-  return useSWR('/rollout/list', (url) => post<RolloutListResponse>(url, {}, hasList), {
+  return useSWR('/rollout/list', (url) => post<RolloutListResponse>(url, {}, LIST), {
     ...FOLLOW,
     refreshInterval: LIST_REFRESH_MS,
   });
@@ -274,7 +293,7 @@ export function statusVersion(list: RolloutListResponse): string {
 export function useRolloutStatus(name: string, version: string) {
   const swr = useSWR(
     `/rollout/status/${encodeURIComponent(name)}`,
-    (url) => post<RolloutStatusResponse>(url, { name }, ({ status }) => typeof status === 'string'),
+    (url) => post<RolloutStatusResponse>(url, { name }, z.object({ status: z.string() })),
     { refreshInterval: (data) => (data?.status === 'RUNNING' ? LIST_REFRESH_MS : 0) },
   );
   const { mutate } = swr;
@@ -289,42 +308,38 @@ export function useRolloutStatus(name: string, version: string) {
 }
 
 export function useRolloutRuns(name?: string) {
-  return useSWR(
-    ['/rollout/runs', name],
-    ([url]) => post<{ runs: RunSummary[] }>(url, { name }, ({ runs }) => Array.isArray(runs)),
-    {
-      ...FOLLOW,
-      refreshInterval: LIST_REFRESH_MS,
-    },
-  );
+  return useSWR(['/rollout/runs', name], ([url]) => post<{ runs: RunSummary[] }>(url, { name }, RUNS), {
+    ...FOLLOW,
+    refreshInterval: LIST_REFRESH_MS,
+  });
 }
 
 /** Follows the run until it ends. */
 export function useRolloutRun(runId: string) {
-  return useSWR(['/rollout/run/view', runId], ([url]) => post<RolloutRunResponse>(url, { runId }, hasRun), {
+  return useSWR(['/rollout/run/view', runId], ([url]) => post<RolloutRunResponse>(url, { runId }, RUN), {
     ...FOLLOW,
     refreshInterval: (data) => (!data || isActive(data.run.status) ? POLL_MS : 0),
   });
 }
 
 export function previewRollout(source: RolloutSource) {
-  return post<RolloutPreview>('/rollout/preview', source, hasPreview);
+  return post<RolloutPreview>('/rollout/preview', source, PREVIEW);
 }
 
 export function startRollout(previewId: string) {
-  return post<RolloutRunResponse>('/rollout/run', { previewId }, hasRun);
+  return post<RolloutRunResponse>('/rollout/run', { previewId }, RUN);
 }
 
 export function continueRollout(runId: string, stepIndex: number) {
-  return post<RolloutRunResponse>('/rollout/run/continue', { runId, stepIndex }, hasRun);
+  return post<RolloutRunResponse>('/rollout/run/continue', { runId, stepIndex }, RUN);
 }
 
 export function stopRollout(runId: string) {
-  return post<RolloutRunResponse>('/rollout/run/stop', { runId }, hasRun);
+  return post<RolloutRunResponse>('/rollout/run/stop', { runId }, RUN);
 }
 
 export function resumeRollout(runId: string) {
-  return post<{ yaml: string }>('/rollout/run/resume', { runId }, ({ yaml }) => typeof yaml === 'string');
+  return post<{ yaml: string }>('/rollout/run/resume', { runId }, z.object({ yaml: z.string() }));
 }
 
 /** The operator explains its refusals (409, 404, 500) in words; `clientPost` keeps them in `type`. */

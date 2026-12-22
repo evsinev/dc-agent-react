@@ -72,7 +72,7 @@ function Details({ step, isRunActive, isContinuing, onContinue }: DetailsProps) 
 type Props = {
   run: RolloutRun;
   isRunActive: boolean;
-  isContinuing: boolean;
+  isContinuing: (stepIndex: number) => boolean;
   onContinue: (stepIndex: number) => void;
 };
 
@@ -88,7 +88,7 @@ export default function RunSteps({ run, isRunActive, isContinuing, onContinue }:
           <Details
             step={step}
             isRunActive={isRunActive}
-            isContinuing={isContinuing}
+            isContinuing={isContinuing(index)}
             onContinue={() => onContinue(index)}
           />
         ),

@@ -32,11 +32,14 @@ function readJsonBody(req: IncomingMessage, cb: (body: Record<string, unknown>) 
     data += chunk;
   });
   req.on('end', () => {
+    let body: Record<string, unknown> = {};
     try {
-      cb(data ? (JSON.parse(data) as Record<string, unknown>) : {});
+      body = data ? (JSON.parse(data) as Record<string, unknown>) : {};
     } catch {
-      cb({});
+      // not JSON: the endpoint says what it misses
     }
+    // outside of `try`: an error of the mock itself must not become a second call without a body
+    cb(body);
   });
 }
 

@@ -1,4 +1,4 @@
-import { type YAMLMap, isSeq, parseDocument } from 'yaml';
+import { type YAMLMap, isMap, isNode, isSeq, parseDocument } from 'yaml';
 import type {
   ChangeGroup,
   RolloutPreview,
@@ -99,6 +99,31 @@ function secondsOf(duration: string): number {
   return Number(minutes) * 60 + Number(seconds);
 }
 
+const ACTIONS = ['update', 'stop', 'start', 'pause', 'wait'];
+
+function actionOf(step: object): string | undefined {
+  const actions = Object.keys(step).filter((key) => ACTIONS.includes(key));
+  return actions.length === 1 ? actions[0] : undefined;
+}
+
+/** What has to be right before there are steps at all. */
+function formatProblemsOf(yaml: string): RolloutProblem[] {
+  const document = parseDocument(yaml);
+  if (document.errors.length > 0) {
+    return document.errors.map((error) => ({ line: error.linePos?.[0].line ?? 1, message: error.message }));
+  }
+  const items = isMap(document.contents) ? document.get('steps') : undefined;
+  if (!isSeq(items) || items.items.length === 0) {
+    return [{ line: 1, message: "No 'steps': a list of update, stop, start, pause and wait" }];
+  }
+  return items.items
+    .filter((item) => !isMap(item) || !actionOf(item.toJSON()))
+    .map((item) => ({
+      line: yaml.slice(0, isNode(item) ? item.range?.[0] : 0).split('\n').length,
+      message: 'A step has exactly one of: update, stop, start, pause, wait',
+    }));
+}
+
 type Settings = { activate?: string; verify?: { stable?: string; timeout?: string } };
 
 /** The steps of this very YAML; the format is checked by the operator, not here. Every app is of the task deploy-agent. */
@@ -111,7 +136,7 @@ function stepsOf(yaml: string): RolloutStep[] {
   }
   return items.items.map((item) => {
     const step = (item as YAMLMap).toJSON() as Settings & Record<string, string>;
-    const [action] = Object.keys(step);
+    const action = actionOf(step) ?? '';
     const value = String(step[action]);
     const line = yaml.slice(0, (item as YAMLMap).range?.[0]).split('\n').length;
     // the most specific value wins
@@ -298,7 +323,7 @@ function summaryOf(run: RolloutRun): RunSummary {
     apps: [...new Set(ofApps.map((step) => step.appName ?? ''))],
     unfinishedSteps: ofApps
       .filter((step) => !isFinished(step))
-      .map((step) => `${step.type.toLowerCase()} ${step.appName}`),
+      .map((step) => `${step.type.toLowerCase()} ${step.appName} (${step.serviceName} on ${step.host})`),
   };
 }
 
@@ -337,6 +362,9 @@ function status(name: string): Result {
 }
 
 function preview(name?: string, oneOff?: string): Result {
+  if (!name && !oneOff) {
+    return refused(400, "No 'name or yaml'");
+  }
   if (name && name !== 'billing' && name !== 'deploy-agents') {
     return refused(404, `No rollout '${name}' in the repository`);
   }
@@ -352,8 +380,9 @@ function preview(name?: string, oneOff?: string): Result {
     uncommitted: [],
     warnings: [],
   };
-  const steps = stepsOf(yaml);
-  const problems = problemsOf(yaml, steps);
+  const formatProblems = formatProblemsOf(yaml);
+  const steps = formatProblems.length > 0 ? [] : stepsOf(yaml);
+  const problems = formatProblems.length > 0 ? formatProblems : problemsOf(yaml, steps);
   if (problems.length > 0) {
     return ok({ ...base, ready: false, summary: '', problems, steps: [], changes: [], checks: [] });
   }

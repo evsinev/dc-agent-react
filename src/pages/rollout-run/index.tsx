@@ -100,12 +100,12 @@ export default function RolloutRunPage() {
   const { runId = '' } = useParams();
   const navigate = useNavigate();
   const { data, error, isLoading, mutate } = useRolloutRun(runId);
-  const [action, setAction] = useState<'continue' | 'stop' | 'resume'>();
+  const [action, setAction] = useState<string>();
   const [actionError, setActionError] = useState<string>();
   const run = data?.run;
   useDocumentTitle(run ? `Run: ${run.title}` : 'Run');
 
-  async function act(kind: 'continue' | 'stop', call: () => Promise<RolloutRunResponse>) {
+  async function act(kind: string, call: () => Promise<RolloutRunResponse>) {
     setAction(kind);
     setActionError(undefined);
     try {
@@ -114,7 +114,8 @@ export default function RolloutRunPage() {
     } catch (failure) {
       setActionError(rolloutErrorMessage(failure));
     } finally {
-      setAction(undefined);
+      // a late answer must not touch what was pressed since: the next pause may be on the screen already
+      setAction((current) => (current === kind ? undefined : current));
     }
     await mutate();
   }
@@ -255,8 +256,8 @@ export default function RolloutRunPage() {
                 <RunSteps
                   run={run}
                   isRunActive={active}
-                  isContinuing={action === 'continue'}
-                  onContinue={(stepIndex) => act('continue', () => continueRollout(runId, stepIndex))}
+                  isContinuing={(stepIndex) => action === `continue ${stepIndex}`}
+                  onContinue={(stepIndex) => act(`continue ${stepIndex}`, () => continueRollout(runId, stepIndex))}
                 />
                 <ExpandableSection headerText="What was reviewed">
                   <ChangeGroups

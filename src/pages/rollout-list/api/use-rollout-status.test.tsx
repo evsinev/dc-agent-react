@@ -58,7 +58,7 @@ test('Refresh asks for the status again with the same version', async () => {
 });
 
 test('an answer that is not a run is an error, and following goes on', async () => {
-  const run = { status: 'DONE', steps: [] };
+  const run = { status: 'DONE', title: 't', yaml: '', commit: 'aaa', steps: [], changes: [] };
   const retries: (() => void)[] = [];
   const later = rstest.spyOn(globalThis, 'setTimeout').mockImplementation(((call: () => void, delay?: number) => {
     // the pause before the next request; everything else goes on

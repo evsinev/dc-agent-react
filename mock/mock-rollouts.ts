@@ -1,4 +1,4 @@
-import { type YAMLMap, isMap, isNode, isSeq, parseDocument } from 'yaml';
+import { type YAMLMap, isMap, isNode, isSeq, parseDocument, visit } from 'yaml';
 import type {
   ChangeGroup,
   RolloutPreview,
@@ -124,7 +124,13 @@ function formatProblemsOf(yaml: string): RolloutProblem[] {
   try {
     document.toJS();
   } catch (error) {
-    return [{ line: 1, message: (error as Error).message }];
+    let alias: unknown;
+    visit(document, {
+      Alias(_, node) {
+        alias ??= node.resolve(document) ? undefined : node;
+      },
+    });
+    return [{ line: lineOf(alias), message: (error as Error).message }];
   }
   const items = isMap(document.contents) ? document.get('steps', true) : undefined;
   if (!isSeq(items) || items.items.length === 0) {
@@ -182,7 +188,8 @@ function stepsOf(yaml: string): RolloutStep[] {
               effect: 'SKIP',
               action: 'nothing: no changes',
               note: 'no changes',
-              verify: undefined,
+              // without 'stable' it is refused before anybody looks at the host
+              verify: stable ? undefined : `a new process ${verify}`,
               activate,
               runChanges: false,
               changes: 0,

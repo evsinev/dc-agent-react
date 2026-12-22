@@ -166,9 +166,10 @@ test('a run is followed while the answer to Continue is late', async ({ page }) 
   await next.click();
   await expect(page.getByText('2 updated')).toBeVisible({ timeout: 15_000 });
   // it is about the first pause, not about what is on the screen
-  const lost = page.waitForEvent('requestfailed');
+  // a finished run is not polled any more: this request is made after the lost answer is handled
+  const handled = page.waitForRequest('**/api/rollout/run/view');
   release();
-  await lost;
+  await handled;
   await expect(page.getByText('Could not connect to the server')).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
@@ -176,7 +177,7 @@ test('a run is followed while the answer to Continue is late', async ({ page }) 
 test('a failed run names the service it may have left stopped', async ({ page }) => {
   await page.goto('/dc-operator/rollouts/runs/20261221-101500-0a1b2c3d');
 
-  await expect(page.getByText('may still be stopped')).toBeVisible();
+  await expect(page.getByText('may be stopped by this run')).toBeVisible();
   await expect(page.getByRole('link', { name: 'deploy-agent on sandbox-1' })).toHaveAttribute(
     'href',
     /\/services\/sandbox-1\/deploy-agent$/,

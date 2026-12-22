@@ -32,7 +32,7 @@ describe('the mock previews the YAML it gets', () => {
     ['steps:\n  - activate: HANGUP\n', 4],
     ['steps: 1\n', 3],
     ['steps:\n  - update: null\n', 4],
-    ['steps:\n  - update: *missing\n', 1],
+    ['steps:\n  - update: *missing\n', 4],
   ])('and refuses what is not a rollout: %j', (steps, line) => {
     const { ready, problems, previewId } = previewOf(HEAD + steps);
 
@@ -42,8 +42,11 @@ describe('the mock previews the YAML it gets', () => {
   });
 
   test('and wants to know when a step is verified', () => {
-    const yaml = 'title: t\ndefaults: { activate: HANGUP }\nsteps:\n  - update: deploy-agent-1\n';
-    expect(previewOf(yaml).problems).toEqual([{ line: 4, message: "No 'verify.stable' for this step" }]);
+    // also on the last host, which is always up to date
+    for (const app of ['deploy-agent-1', 'deploy-agent-3']) {
+      const yaml = `title: t\ndefaults: { activate: HANGUP }\nsteps:\n  - update: ${app}\n`;
+      expect(previewOf(yaml).problems).toEqual([{ line: 4, message: "No 'verify.stable' for this step" }]);
+    }
   });
 
   test('nothing to preview is an error', () => {

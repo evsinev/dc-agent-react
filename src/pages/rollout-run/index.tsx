@@ -80,9 +80,7 @@ function Result({ run, unfinished, onResume, isResuming }: ResultProps) {
           <Link to={serviceLink(service)}>
             {service.serviceName} on {service.host}
           </Link>{' '}
-          {service.stopped
-            ? 'was stopped by this run and may still be stopped'
-            : 'may run with the files it had before'}
+          {service.stopped ? 'may be stopped by this run' : 'may run with the files it had before'}
         </div>
       ))}
     </Alert>
@@ -106,11 +104,22 @@ export default function RolloutRunPage() {
   const run = data?.run;
   useDocumentTitle(run ? `Run: ${run.title}` : 'Run');
 
-  async function act(kind: string, call: () => Promise<RolloutRunResponse>) {
+  /** The returned function ends the action; a late answer must not touch what was pressed since. */
+  function begin(kind: string): (failed?: string) => void {
     lastAct.current += 1;
     const current = lastAct.current;
     setAction(kind);
     setActionError(undefined);
+    return (failed) => {
+      if (current === lastAct.current) {
+        setAction(undefined);
+        setActionError(failed);
+      }
+    };
+  }
+
+  async function act(kind: string, call: () => Promise<RolloutRunResponse>) {
+    const end = begin(kind);
     let failed: string | undefined;
     try {
       // not mutate(call()): until its answer comes, SWR would drop what polling has got
@@ -118,11 +127,7 @@ export default function RolloutRunPage() {
     } catch (failure) {
       failed = rolloutErrorMessage(failure);
     }
-    // a late answer must not touch what was pressed since: the next pause may be on the screen already
-    if (current === lastAct.current) {
-      setAction(undefined);
-      setActionError(failed);
-    }
+    end(failed);
     await mutate();
   }
 
@@ -132,21 +137,19 @@ export default function RolloutRunPage() {
   }
 
   async function resume() {
-    setAction('resume');
-    setActionError(undefined);
+    const end = begin('resume');
     try {
       const { yaml } = await resumeRollout(runId);
       if (yaml) {
         openOneOff(yaml);
         return;
       }
-      setActionError(
+      end(
         'No steps of this run are left. This says nothing about the services now: check them again with New preview.',
       );
     } catch (failure) {
-      setActionError(rolloutErrorMessage(failure));
+      end(rolloutErrorMessage(failure));
     }
-    setAction(undefined);
   }
 
   if (!run) {

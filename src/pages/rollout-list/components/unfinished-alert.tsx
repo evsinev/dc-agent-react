@@ -5,9 +5,7 @@ import { Link } from 'react-router';
 
 function stateOf(service: UnfinishedService): string {
   if (service.stopped) {
-    return service.pending
-      ? 'was told to stop and may still be stopped, its files may be half-written'
-      : 'was told to stop and may still be stopped';
+    return service.pending ? 'may be stopped, its files may be half-written' : 'may be stopped';
   }
   return 'files may be new, and the process older than them';
 }

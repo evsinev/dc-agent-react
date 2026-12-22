@@ -235,13 +235,14 @@ const PREVIEW = z.object({
   checks: ITEMS,
 });
 const LIST = z.object({
+  head: z.object({ commit: z.string() }).nullish(),
   rollouts: z.array(z.object({ name: z.string(), apps: z.array(z.string()) })),
   unfinished: ITEMS,
   interrupted: z.array(z.object({ unfinishedSteps: z.array(z.string()) })),
   ignoredFiles: z.array(z.string()),
 });
 const RUNS = z.object({
-  runs: z.array(z.object({ runId: z.string(), status: RUN_STATUS, apps: z.array(z.string()) })),
+  runs: z.array(z.object({ runId: z.string(), commit: z.string(), status: RUN_STATUS, apps: z.array(z.string()) })),
 });
 
 const POLL_MS = 1000;
